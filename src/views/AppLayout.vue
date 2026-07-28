@@ -89,10 +89,10 @@ import ToolBar from '../components/ToolBar.vue'
 import RightPanel from '../components/RightPanel.vue'
 import FloatingPanel from '../components/FloatingPanel.vue'
 import BottomBar from '../components/BottomBar.vue'
-import { useLayoutStore } from '../stores/layoutStore'
+import { useLayoutStore } from '../stores/layoutStore.js'
 
 const layoutStore = useLayoutStore()
-const mainSplitSize = ref(75) // 預設左75% 右25%
+const mainSplitSize = ref(layoutStore.isRightPanelCollapsed ? 100 : 75) // 根據 store 狀態初始化
 
 // 處理側邊欄切換
 const toggleRightPanel = () => {

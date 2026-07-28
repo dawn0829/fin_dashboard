@@ -5,8 +5,8 @@ export const useLayoutStore = defineStore('layout', () => {
   // 控制左側工具列收合狀態
   const isToolbarCollapsed = ref(false)
   
-  // 控制右側抽屜面板收合狀態 (預設收合)
-  const isRightPanelCollapsed = ref(true)
+  // 控制右側抽屜面板收合狀態 (預設展開，配合 AppLayout 75% 分割)
+  const isRightPanelCollapsed = ref(false)
   
   // 控制全螢幕狀態
   const isFullscreen = ref(false)
