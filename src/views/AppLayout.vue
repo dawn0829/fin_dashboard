@@ -16,22 +16,18 @@
            :class="layoutStore.isToolbarCollapsed ? 'md:!w-[calc(100%-85px)] md:!ml-[85px]' : 'md:!w-[calc(100%-270px)] md:!ml-[270px]'"
            @resize="onPaneResize">
            
-      <!-- 左側/中間區域 (通常放地圖或主要視覺內容) -->
+      <!-- 左側/中間區域 -->
       <template #first>
         <div class="main-content-area w-full h-full relative">
-          <!-- 在這裡放入新專案的 Map 或主要內容 -->
-          <div class="bg-gray-100 w-full h-full flex items-center justify-center text-gray-400">
-            Main Content (Map / Canvas)
-          </div>
+          <!-- 即時行情面板 -->
+          <StockRealtimeChart class="w-full h-full" />
 
-          <!-- 上方浮動面板 (FloatingPanel) -->
+          <!-- 上方浮動面板 (FloatingPanel) - 最近十筆買賣 -->
           <Transition name="floating-panel">
             <FloatingPanel
               v-show="!layoutStore.isFloatingCollapsed"
-            >
-              <!-- 填入浮動面板的自訂內容 -->
-              <div class="p-4">Floating Settings Content</div>
-            </FloatingPanel>
+              @collapse="layoutStore.toggleFloating"
+            />
           </Transition>
 
           <!-- 收合浮動面板時的按鈕 -->
@@ -89,6 +85,7 @@ import ToolBar from '../components/ToolBar.vue'
 import RightPanel from '../components/RightPanel.vue'
 import FloatingPanel from '../components/FloatingPanel.vue'
 import BottomBar from '../components/BottomBar.vue'
+import StockRealtimeChart from '../components/StockRealtimeChart.vue'
 import { useLayoutStore } from '../stores/layoutStore.js'
 
 const layoutStore = useLayoutStore()
