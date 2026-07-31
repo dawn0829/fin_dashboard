@@ -1,5 +1,5 @@
 <template>
-  <div class="absolute top-5 left-5 z-[100] pointer-events-auto">
+  <div class="absolute top-5 right-[68px] z-[100] pointer-events-auto">
     <div class="fp-card">
 
       <!-- ── 標題列 ────────────────────────────────────────── -->

@@ -49,6 +49,51 @@
           <span>均價 <b>{{ market.snapshot?.average_price ?? '--' }}</b></span>
           <span>總量 <b>{{ formatVolume(market.snapshot?.total_volume) }}</b></span>
           <div class="meta-right">
+            <!-- ── 輪詢控制列 ────────────────────────────── -->
+            <div class="poll-controls">
+              <!-- 狀態指示燈 -->
+              <span
+                class="poll-dot"
+                :class="{ 'poll-dot--active': market.isPolling, 'poll-dot--refreshing': market.isRefreshing }"
+                :title="market.isPolling ? `每 ${pollIntervalSec}s 自動刷新` : '自動刷新已停止'"
+              />
+
+              <!-- 間隔選擇 -->
+              <select
+                v-model="selectedInterval"
+                class="poll-select"
+                :disabled="market.isPolling"
+                title="刷新間隔"
+              >
+                <option v-for="opt in intervalOptions" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}
+                </option>
+              </select>
+
+              <!-- 開啟 / 停止 按鈕 -->
+              <button
+                class="poll-toggle-btn"
+                :class="{ 'poll-toggle-btn--stop': market.isPolling }"
+                @click="togglePolling"
+                :title="market.isPolling ? '停止自動刷新' : '開始自動刷新'"
+              >
+                <template v-if="market.isPolling">
+                  <!-- Stop icon -->
+                  <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                    <rect x="4" y="4" width="16" height="16" rx="2"/>
+                  </svg>
+                  停止
+                </template>
+                <template v-else>
+                  <!-- Play icon -->
+                  <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                    <polygon points="5 3 19 12 5 21"/>
+                  </svg>
+                  自動刷新
+                </template>
+              </button>
+            </div>
+
             <span class="last-updated">{{ market.lastUpdated }} 更新</span>
             <button class="refresh-btn" @click="market.query(market.stockCode)" title="重新整理">
               <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none"
@@ -121,7 +166,7 @@
 </template>
 
 <script setup>
-import { ref, watch, nextTick, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import * as echarts from 'echarts'
 import { useMarketStore } from '@/stores/marketStore.js'
 import SearchBar from './SearchBar.vue'
@@ -130,9 +175,28 @@ const market    = useMarketStore()
 const chartEl   = ref(null)
 const activeTab = ref('tick')
 
+// ── 輪詢設定 ─────────────────────────────────────────────────
+const intervalOptions = [
+  { label: '5 秒',  value: 5000  },
+  { label: '10 秒', value: 10000 },
+  { label: '30 秒', value: 30000 },
+  { label: '60 秒', value: 60000 },
+]
+const selectedInterval = ref(10000)
+const pollIntervalSec  = computed(() => selectedInterval.value / 1000)
+
+function togglePolling() {
+  if (market.isPolling) {
+    market.stopPolling()
+  } else {
+    market.startPolling(selectedInterval.value)
+  }
+}
+
 const chartTabs = [
   { id: 'tick',  label: 'Tick 成交' },
   { id: 'price', label: '價格走勢' },
+  { id: 'kline', label: '1分鐘 K 棒' },
 ]
 
 // ── ECharts ──────────────────────────────────────────────────
@@ -246,6 +310,104 @@ function renderPriceChart(ticks) {
   }, true)
 }
 
+/**
+ * 把 ticks 聚合為分鐘 OHLCV K 棒
+ * @param {Array} ticks
+ * @returns {Array<{time, open, high, low, close, volume}>}
+ */
+function ticksToMinuteKline(ticks) {
+  const buckets = new Map()
+  for (const t of ticks) {
+    if (!t.datetime || t.close == null) continue
+    // 截斷到分鐘："2025-07-31T09:01:23" -> "09:01"
+    const minKey = t.datetime.slice(11, 16)
+    if (!buckets.has(minKey)) {
+      buckets.set(minKey, { time: minKey, open: t.close, high: t.close, low: t.close, close: t.close, volume: 0 })
+    }
+    const b = buckets.get(minKey)
+    if (t.close > b.high)  b.high  = t.close
+    if (t.close < b.low)   b.low   = t.close
+    b.close  = t.close
+    b.volume += (t.volume ?? 0)
+  }
+  return [...buckets.values()].sort((a, b) => a.time.localeCompare(b.time))
+}
+
+function renderKlineChart(ticks) {
+  if (!chart || !ticks.length) return
+  const bars = ticksToMinuteKline(ticks)
+  if (!bars.length) return
+
+  const times  = bars.map(b => b.time)
+  const ohlc   = bars.map(b => [b.open, b.close, b.low, b.high])
+  const vols   = bars.map(b => b.volume)
+  const base   = market.snapshot?.open ?? bars[0]?.open ?? 0
+
+  chart.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'cross' },
+      backgroundColor: 'rgba(255,255,255,0.95)',
+      borderColor: '#cbd5e1',
+      textStyle: { color: '#334155', fontSize: 12 },
+      formatter(params) {
+        const k = params.find(p => p.seriesName === 'K棒')
+        const v = params.find(p => p.seriesName === '量')
+        if (!k) return ''
+        const [o, c, l, h] = k.value
+        return [
+          `<b>${k.axisValue}</b>`,
+          `開 ${o}　收 ${c}`,
+          `<span style="color:#22c55e">低 ${l}</span>　<span style="color:#ef4444">高 ${h}</span>`,
+          `量 ${v?.value ?? '--'}`,
+        ].join('<br/>')
+      },
+    },
+    grid: [
+      { left: 62, right: 16, top: 16, bottom: 96 },
+      { left: 62, right: 16, top: '72%', bottom: 32 },
+    ],
+    xAxis: [
+      { type: 'category', data: times, gridIndex: 0, axisLabel: { color: '#64748b', fontSize: 11 }, axisLine: { lineStyle: { color: '#cbd5e1' } }, boundaryGap: true },
+      { type: 'category', data: times, gridIndex: 1, axisLabel: { color: '#64748b', fontSize: 10 }, axisLine: { lineStyle: { color: '#cbd5e1' } }, boundaryGap: true },
+    ],
+    yAxis: [
+      { type: 'value', gridIndex: 0, scale: true, splitLine: { lineStyle: { color: '#f1f5f9' } }, axisLabel: { color: '#64748b', fontSize: 11 } },
+      { type: 'value', gridIndex: 1, splitLine: { lineStyle: { color: '#f1f5f9' } }, axisLabel: { color: '#64748b', fontSize: 10 } },
+    ],
+    dataZoom: [
+      { type: 'inside', xAxisIndex: [0, 1], start: Math.max(0, 100 - Math.ceil(6000 / bars.length)), end: 100 },
+      { type: 'slider', xAxisIndex: [0, 1], bottom: 5, height: 22, borderColor: '#cbd5e1', fillerColor: 'rgba(245,158,11,0.12)', textStyle: { color: '#64748b' } },
+    ],
+    series: [
+      {
+        name: 'K棒', type: 'candlestick', xAxisIndex: 0, yAxisIndex: 0,
+        data: ohlc,
+        itemStyle: {
+          color: '#ef4444',        // 陽線（漲）填充
+          color0: '#22c55e',       // 陰線（跌）填充
+          borderColor:  '#ef4444',
+          borderColor0: '#22c55e',
+        },
+        markLine: {
+          silent: true, symbol: 'none',
+          data: [{ yAxis: base, lineStyle: { color: '#ea580c', type: 'dashed', width: 1 } }],
+          label: { show: false },
+        },
+      },
+      {
+        name: '量', type: 'bar', xAxisIndex: 1, yAxisIndex: 1,
+        data: vols, barMaxWidth: 12,
+        itemStyle: {
+          color: (p) => (ohlc[p.dataIndex]?.[1] ?? 0) >= (ohlc[p.dataIndex]?.[0] ?? 0) ? '#ef4444' : '#22c55e'
+        },
+      },
+    ],
+  }, true)
+}
+
 function drawChart() {
   nextTick(() => {
     // 若 ECharts 實例已存在，但 DOM 元素已經因為 v-if 重新建立而改變，則需銷毀重建
@@ -258,11 +420,14 @@ function drawChart() {
     const t = market.ticks
     if (activeTab.value === 'tick')  renderTickChart(t)
     if (activeTab.value === 'price') renderPriceChart(t)
+    if (activeTab.value === 'kline') renderKlineChart(t)
   })
 }
 
-// 當 store 資料更新時重繪
+// 當 store 資料更新時重繪（初次查詢 or 靜默刷新）
 watch(() => market.data, (v) => { if (v) drawChart() })
+// 輪詢增量 append 後也觸發重繪
+watch(() => market.allTicks.length, () => { if (market.hasData) drawChart() })
 watch(activeTab, () => { if (market.hasData) drawChart() })
 
 // Resize observer
@@ -275,6 +440,7 @@ watch(chartEl, (el) => {
 })
 
 onUnmounted(() => {
+  market.stopPolling()
   resizeObs?.disconnect()
   chart?.dispose()
 })
@@ -399,7 +565,7 @@ function barW(vol) {
   font-size: 12px; color: #64748b; flex-wrap: wrap;
 }
 .stock-meta b { color: #334155; font-weight: 600; }
-.meta-right   { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.meta-right   { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
 .last-updated { font-size: 11px; color: #94a3b8; }
 .refresh-btn  {
   background: none; border: none; color: #94a3b8; cursor: pointer;
@@ -407,6 +573,52 @@ function barW(vol) {
   transition: color 0.15s;
 }
 .refresh-btn:hover { color: #1a5ea8; }
+
+/* ── 輪詢控制列 ─────────────────────────────────── */
+.poll-controls {
+  display: flex; align-items: center; gap: 5px;
+  background: #f1f5f9; border: 1px solid #e2e8f0;
+  border-radius: 20px; padding: 3px 8px 3px 6px;
+}
+
+/* 狀態指示燈 */
+.poll-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: #cbd5e1; flex-shrink: 0;
+  transition: background 0.3s;
+}
+.poll-dot--active {
+  background: #22c55e;
+  animation: pulse-dot 1.8s ease-in-out infinite;
+}
+.poll-dot--refreshing {
+  background: #f59e0b;
+  animation: pulse-dot 0.6s ease-in-out infinite;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1;   transform: scale(1); }
+  50%       { opacity: 0.5; transform: scale(1.3); }
+}
+
+/* 間隔 select */
+.poll-select {
+  border: none; background: transparent;
+  font-size: 11px; color: #475569; font-weight: 600;
+  cursor: pointer; outline: none; padding: 0 2px;
+}
+.poll-select:disabled { color: #94a3b8; cursor: default; }
+
+/* 開始 / 停止 按鈕 */
+.poll-toggle-btn {
+  display: inline-flex; align-items: center; gap: 3px;
+  border: none; border-radius: 12px; cursor: pointer;
+  font-size: 11px; font-weight: 600; padding: 2px 7px;
+  background: #1a5ea8; color: #fff;
+  transition: background 0.15s, transform 0.1s;
+}
+.poll-toggle-btn:hover { background: #1e40af; transform: scale(1.03); }
+.poll-toggle-btn--stop { background: #ef4444; }
+.poll-toggle-btn--stop:hover { background: #dc2626; }
 
 /* Chart + Book */
 .chart-and-book { flex: 1; display: flex; gap: 10px; overflow: hidden; min-height: 0; }
