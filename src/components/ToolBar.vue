@@ -40,7 +40,7 @@
               class="flex items-center gap-3 px-[15px] py-[11px] bg-transparent border border-transparent rounded-lg cursor-pointer font-sans text-[14px] font-medium text-[#000d1a] text-left transition-all duration-300 whitespace-nowrap w-full hover:bg-[#e6f0fa] hover:text-[#1a5ea8]"
               :class="[
                 collapsed ? 'md:justify-center md:px-0' : '',
-                activeTool === tool.id ? 'bg-[#e6f0fa] text-[#1a5ea8]' : ''
+                resolvedActiveTool === tool.id ? 'bg-[#e6f0fa] text-[#1a5ea8]' : ''
               ]"
               :title="tool.label"
               @click="selectTool(tool.id)"
@@ -70,6 +70,10 @@ const collapsed = computed(() => layoutStore.isToolbarCollapsed)
 const emit = defineEmits(['tool-select'])
 
 const props = defineProps({
+  activeId: {
+    type: String,
+    default: '',
+  },
   tools: {
     type: Array,
     default: () => [
@@ -82,14 +86,15 @@ const props = defineProps({
 
 const menuTools = computed(() => props.tools)
 const activeTool = ref(null)
+const resolvedActiveTool = computed(() => props.activeId || activeTool.value)
 
 const toggleCollapse = () => {
   layoutStore.toggleToolbar()
 }
 
 const selectTool = (id) => {
-  activeTool.value = activeTool.value === id ? null : id
-  emit('tool-select', activeTool.value)
+  activeTool.value = id
+  emit('tool-select', id)
 }
 </script>
 

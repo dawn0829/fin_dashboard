@@ -2,7 +2,15 @@
   <div class="stock-chart-panel">
     <!-- ── 查詢區塊 ─────────────────────────────────────────── -->
     <div class="search-bar-wrapper">
-      <SearchBar />
+      <SearchBar
+        v-model="stockSearchQuery"
+        v-model:market="stockSearchMarket"
+        v-model:industry-group="stockSearchIndustry"
+        id-prefix="realtime-stock-search"
+        @select-stock="querySelectedStock"
+        @submit="querySubmittedStock"
+        @reset="resetStockSearch"
+      />
     </div>
 
     <!-- ── 空狀態 ─────────────────────────────────────────── -->
@@ -13,7 +21,7 @@
           <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
         </svg>
         <p class="empty-title">即時行情</p>
-        <p class="empty-hint">在左上角面板輸入股票代號開始查詢</p>
+        <p class="empty-hint">在左上角面板輸入公司名稱開始查詢</p>
       </div>
     </Transition>
 
@@ -32,7 +40,7 @@
       <!-- 股票 Header -->
       <div class="stock-header">
         <div class="stock-title-group">
-          <span class="stock-code-badge">{{ market.stockCode }}</span>
+          <span class="stock-name-badge">{{ market.displayName }}</span>
           <span class="stock-price" :class="market.priceClass">
             {{ market.snapshot?.close ?? '--' }}
           </span>
@@ -49,53 +57,8 @@
           <span>均價 <b>{{ market.snapshot?.average_price ?? '--' }}</b></span>
           <span>總量 <b>{{ formatVolume(market.snapshot?.total_volume) }}</b></span>
           <div class="meta-right">
-            <!-- ── 輪詢控制列 ────────────────────────────── -->
-            <div class="poll-controls">
-              <!-- 狀態指示燈 -->
-              <span
-                class="poll-dot"
-                :class="{ 'poll-dot--active': market.isPolling, 'poll-dot--refreshing': market.isRefreshing }"
-                :title="market.isPolling ? `每 ${pollIntervalSec}s 自動刷新` : '自動刷新已停止'"
-              />
-
-              <!-- 間隔選擇 -->
-              <select
-                v-model="selectedInterval"
-                class="poll-select"
-                :disabled="market.isPolling"
-                title="刷新間隔"
-              >
-                <option v-for="opt in intervalOptions" :key="opt.value" :value="opt.value">
-                  {{ opt.label }}
-                </option>
-              </select>
-
-              <!-- 開啟 / 停止 按鈕 -->
-              <button
-                class="poll-toggle-btn"
-                :class="{ 'poll-toggle-btn--stop': market.isPolling }"
-                @click="togglePolling"
-                :title="market.isPolling ? '停止自動刷新' : '開始自動刷新'"
-              >
-                <template v-if="market.isPolling">
-                  <!-- Stop icon -->
-                  <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
-                    <rect x="4" y="4" width="16" height="16" rx="2"/>
-                  </svg>
-                  停止
-                </template>
-                <template v-else>
-                  <!-- Play icon -->
-                  <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
-                    <polygon points="5 3 19 12 5 21"/>
-                  </svg>
-                  自動刷新
-                </template>
-              </button>
-            </div>
-
             <span class="last-updated">{{ market.lastUpdated }} 更新</span>
-            <button class="refresh-btn" @click="market.query(market.stockCode)" title="重新整理">
+            <button class="refresh-btn" @click="refreshCurrentStock" title="重新整理">
               <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>
@@ -108,16 +71,27 @@
 
       <!-- 圖表 + 五檔 -->
       <div class="chart-and-book">
-        <!-- ECharts -->
+        <!-- D3 -->
         <div class="chart-container">
-          <div class="chart-tabs">
-            <button
-              v-for="tab in chartTabs" :key="tab.id"
-              class="chart-tab" :class="{ active: activeTab === tab.id }"
-              @click="activeTab = tab.id"
-            >{{ tab.label }}</button>
+          <div class="chart-tabs-wrapper">
+            <div class="chart-tabs">
+              <button
+                v-for="mode in modeOptions" :key="mode.id"
+                class="chart-tab range-tab" :class="{ active: activeMode === mode.id }"
+                @click="setMode(mode.id)"
+              >{{ mode.label }}</button>
+            </div>
+            <div class="chart-tabs" v-show="activeMode === 'history'">
+              <button
+                v-for="range in historyRangeOptions" :key="range.id"
+                class="chart-tab range-tab" :class="{ active: historyRange === range.id }"
+                @click="setHistoryRange(range.id)"
+              >{{ range.label }}</button>
+            </div>
           </div>
-          <div ref="chartEl" class="echarts-canvas" />
+          <div ref="chartEl" class="d3-chart">
+            <div ref="tooltipEl" class="chart-tooltip" />
+          </div>
         </div>
 
         <!-- 五檔 -->
@@ -166,283 +140,643 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
-import * as echarts from 'echarts'
+import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import {
+  axisBottom,
+  axisLeft,
+  line,
+  max,
+  min,
+  pointer as d3Pointer,
+  scaleLinear,
+  select,
+} from 'd3'
 import { useMarketStore } from '@/stores/marketStore.js'
 import SearchBar from './SearchBar.vue'
 
 const market    = useMarketStore()
 const chartEl   = ref(null)
-const activeTab = ref('tick')
+const tooltipEl = ref(null)
+const activeMode = ref('realtime')
+const historyRange = ref('1d')
+const stockSearchQuery = ref('')
+const stockSearchMarket = ref('all')
+const stockSearchIndustry = ref('')
 
-// ── 輪詢設定 ─────────────────────────────────────────────────
-const intervalOptions = [
-  { label: '5 秒',  value: 5000  },
-  { label: '10 秒', value: 10000 },
-  { label: '30 秒', value: 30000 },
-  { label: '60 秒', value: 60000 },
+const modeOptions = [
+  { id: 'realtime', label: '即時' },
+  { id: 'history', label: '歷史' },
 ]
-const selectedInterval = ref(10000)
-const pollIntervalSec  = computed(() => selectedInterval.value / 1000)
 
-function togglePolling() {
-  if (market.isPolling) {
-    market.stopPolling()
-  } else {
-    market.startPolling(selectedInterval.value)
-  }
+const historyRangeOptions = [
+  { id: '1d', label: '一日' },
+  { id: '5d', label: '五日' },
+  { id: '10d', label: '十日' },
+  { id: '1m', label: '一月' },
+  { id: '3m', label: '三月' },
+  { id: '6m', label: '六月' },
+  { id: '1y', label: '一年' },
+]
+
+async function setMode(mode) {
+  activeMode.value = mode
+  if (mode === 'history') await market.fetchRangeHistory(historyRange.value)
+  drawChart()
 }
 
-const chartTabs = [
-  { id: 'tick',  label: 'Tick 成交' },
-  { id: 'price', label: '價格走勢' },
-  { id: 'kline', label: '1分鐘 K 棒' },
-]
+async function setHistoryRange(range) {
+  historyRange.value = range
+  if (activeMode.value === 'history') await market.fetchRangeHistory(range)
+  drawChart()
+}
 
-// ── ECharts ──────────────────────────────────────────────────
-let chart = null
+async function refreshCurrentStock() {
+  await market.query(market.stockCode)
+}
 
-function initChart() {
+function querySelectedStock(item) {
+  market.query(item.stock_code, { profile: item })
+}
+
+function querySubmittedStock({ query }) {
+  if (!query || market.isLoading) return
+  market.query(query)
+}
+
+function resetStockSearch() {
+  market.clear()
+}
+
+onMounted(() => {
+  // 切換路由回來時，若已有股票則重新查詢；否則預設 2330。
+  market.query(market.stockCode || '台積電')
+})
+
+// ── D3 chart renderer ────────────────────────────────────────
+const CHART = {
+  red: '#ef4444',
+  green: '#22c55e',
+  border: '#cbd5e1',
+}
+
+let resizeObs = null
+let drawRaf = 0
+
+function clearChart() {
   if (!chartEl.value) return
-  chart?.dispose()
-  chart = echarts.init(chartEl.value)
+  select(chartEl.value).selectAll('svg,.chart-empty').remove()
+  hideTooltip()
 }
 
-function renderTickChart(ticks) {
-  if (!chart || !ticks.length) return
-
-  const times  = ticks.map(t => t.datetime ? t.datetime.slice(11, 19) : '')
-  const prices = ticks.map(t => t.close)
-  const vols   = ticks.map(t => t.volume)
-  const base   = prices[0] ?? 0
-
-  chart.setOption({
-    backgroundColor: 'transparent',
-    animation: true,
-    animationDuration: 400,
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: { type: 'cross' },
-      backgroundColor: 'rgba(255,255,255,0.95)',
-      borderColor: '#cbd5e1',
-      textStyle: { color: '#334155', fontSize: 12 },
-      formatter(params) {
-        const p = params[0], v = params[1]
-        return `<b>${p.axisValue}</b><br/>成交：${p.value}<br/>量：${v?.value ?? '--'}`
-      },
-    },
-    grid: [
-      { left: 58, right: 16, top: 16, bottom: 96 },
-      { left: 58, right: 16, top: '72%', bottom: 32 },
-    ],
-    xAxis: [
-      { type: 'category', data: times, gridIndex: 0, axisLabel: { color: '#64748b', fontSize: 11 }, axisLine: { lineStyle: { color: '#cbd5e1' } } },
-      { type: 'category', data: times, gridIndex: 1, axisLabel: { color: '#64748b', fontSize: 10 }, axisLine: { lineStyle: { color: '#cbd5e1' } } },
-    ],
-    yAxis: [
-      { type: 'value', gridIndex: 0, scale: true, splitLine: { lineStyle: { color: '#f1f5f9' } }, axisLabel: { color: '#64748b', fontSize: 11 } },
-      { type: 'value', gridIndex: 1, splitLine: { lineStyle: { color: '#f1f5f9' } }, axisLabel: { color: '#64748b', fontSize: 10 } },
-    ],
-    dataZoom: [
-      { type: 'inside', xAxisIndex: [0, 1], start: 0, end: 100 },
-      { type: 'slider', xAxisIndex: [0, 1], bottom: 5, height: 22, borderColor: '#cbd5e1', fillerColor: 'rgba(26,94,168,0.1)', textStyle: { color: '#64748b' } },
-    ],
-    series: [
-      {
-        name: '成交價', type: 'line', xAxisIndex: 0, yAxisIndex: 0,
-        data: prices, smooth: 0.3, showSymbol: false,
-        lineStyle: { width: 2, color: '#1a5ea8' },
-        areaStyle: {
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(26,94,168,0.2)' },
-            { offset: 1, color: 'rgba(26,94,168,0.02)' },
-          ])
-        },
-        markLine: {
-          silent: true, symbol: 'none',
-          data: [{ yAxis: base, lineStyle: { color: '#ea580c', type: 'dashed', width: 1 } }],
-          label: { show: false },
-        },
-      },
-      {
-        name: '成交量', type: 'bar', xAxisIndex: 1, yAxisIndex: 1,
-        data: vols, barMaxWidth: 8,
-        itemStyle: {
-          color: (p) => prices[p.dataIndex] >= base ? '#ef4444' : '#22c55e'
-        },
-      },
-    ],
-  }, true)
+function getChartSize() {
+  if (!chartEl.value) return null
+  const { width, height } = chartEl.value.getBoundingClientRect()
+  if (width < 120 || height < 120) return null
+  return { width: Math.floor(width), height: Math.floor(height) }
 }
 
-function renderPriceChart(ticks) {
-  if (!chart || !ticks.length) return
-
-  const times  = ticks.map(t => t.datetime ? t.datetime.slice(11, 19) : '')
-  const prices = ticks.map(t => t.close)
-
-  chart.setOption({
-    backgroundColor: 'transparent',
-    animation: true,
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: 'rgba(255,255,255,0.95)',
-      borderColor: '#cbd5e1',
-      textStyle: { color: '#334155', fontSize: 12 },
-    },
-    grid: { left: 58, right: 16, top: 16, bottom: 48 },
-    xAxis: { type: 'category', data: times, axisLabel: { color: '#64748b', fontSize: 11 }, axisLine: { lineStyle: { color: '#cbd5e1' } } },
-    yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: '#f1f5f9' } }, axisLabel: { color: '#64748b', fontSize: 11 } },
-    dataZoom: [
-      { type: 'inside', start: 0, end: 100 },
-      { type: 'slider', bottom: 5, height: 22, borderColor: '#cbd5e1', fillerColor: 'rgba(139,92,246,0.1)', textStyle: { color: '#64748b' } },
-    ],
-    series: [{
-      name: '成交價', type: 'line', data: prices, smooth: 0.4, showSymbol: false,
-      lineStyle: { width: 2, color: '#8b5cf6' },
-      areaStyle: {
-        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: 'rgba(139,92,246,0.2)' },
-          { offset: 1, color: 'rgba(139,92,246,0.02)' },
-        ])
-      },
-    }],
-  }, true)
-}
-
-/**
- * 把 ticks 聚合為分鐘 OHLCV K 棒
- * @param {Array} ticks
- * @returns {Array<{time, open, high, low, close, volume}>}
- */
-function ticksToMinuteKline(ticks) {
-  const buckets = new Map()
-  for (const t of ticks) {
-    if (!t.datetime || t.close == null) continue
-    // 截斷到分鐘："2025-07-31T09:01:23" -> "09:01"
-    const minKey = t.datetime.slice(11, 16)
-    if (!buckets.has(minKey)) {
-      buckets.set(minKey, { time: minKey, open: t.close, high: t.close, low: t.close, close: t.close, volume: 0 })
+function createLayout(size, withVolume = true) {
+  const margin = { top: 16, right: 18, bottom: 28, left: 58 }
+  if (!withVolume) {
+    return {
+      ...size,
+      margin,
+      innerWidth: size.width - margin.left - margin.right,
+      mainTop: margin.top,
+      mainBottom: size.height - 42,
+      volumeTop: null,
+      volumeBottom: null,
     }
-    const b = buckets.get(minKey)
-    if (t.close > b.high)  b.high  = t.close
-    if (t.close < b.low)   b.low   = t.close
-    b.close  = t.close
-    b.volume += (t.volume ?? 0)
   }
-  return [...buckets.values()].sort((a, b) => a.time.localeCompare(b.time))
+
+  const volumeHeight = Math.max(58, Math.min(88, Math.round(size.height * 0.22)))
+  const gap = 18
+  const volumeBottom = size.height - margin.bottom
+  const volumeTop = volumeBottom - volumeHeight
+  return {
+    ...size,
+    margin,
+    innerWidth: size.width - margin.left - margin.right,
+    mainTop: margin.top,
+    mainBottom: volumeTop - gap,
+    volumeTop,
+    volumeBottom,
+  }
 }
 
-function renderKlineChart(ticks) {
-  if (!chart || !ticks.length) return
-  const bars = ticksToMinuteKline(ticks)
-  if (!bars.length) return
+function createSvg(size) {
+  clearChart()
+  return select(chartEl.value)
+    .append('svg')
+    .attr('class', 'd3-chart-svg')
+    .attr('width', size.width)
+    .attr('height', size.height)
+    .attr('viewBox', `0 0 ${size.width} ${size.height}`)
+    .attr('role', 'img')
+}
 
-  const times  = bars.map(b => b.time)
-  const ohlc   = bars.map(b => [b.open, b.close, b.low, b.high])
-  const vols   = bars.map(b => b.volume)
-  const base   = market.snapshot?.open ?? bars[0]?.open ?? 0
+function toFiniteNumber(value) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
 
-  chart.setOption({
-    backgroundColor: 'transparent',
-    animation: false,
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: { type: 'cross' },
-      backgroundColor: 'rgba(255,255,255,0.95)',
-      borderColor: '#cbd5e1',
-      textStyle: { color: '#334155', fontSize: 12 },
-      formatter(params) {
-        const k = params.find(p => p.seriesName === 'K棒')
-        const v = params.find(p => p.seriesName === '量')
-        if (!k) return ''
-        const [o, c, l, h] = k.value
-        return [
-          `<b>${k.axisValue}</b>`,
-          `開 ${o}　收 ${c}`,
-          `<span style="color:#22c55e">低 ${l}</span>　<span style="color:#ef4444">高 ${h}</span>`,
-          `量 ${v?.value ?? '--'}`,
-        ].join('<br/>')
-      },
-    },
-    grid: [
-      { left: 62, right: 16, top: 16, bottom: 96 },
-      { left: 62, right: 16, top: '72%', bottom: 32 },
-    ],
-    xAxis: [
-      { type: 'category', data: times, gridIndex: 0, axisLabel: { color: '#64748b', fontSize: 11 }, axisLine: { lineStyle: { color: '#cbd5e1' } }, boundaryGap: true },
-      { type: 'category', data: times, gridIndex: 1, axisLabel: { color: '#64748b', fontSize: 10 }, axisLine: { lineStyle: { color: '#cbd5e1' } }, boundaryGap: true },
-    ],
-    yAxis: [
-      { type: 'value', gridIndex: 0, scale: true, splitLine: { lineStyle: { color: '#f1f5f9' } }, axisLabel: { color: '#64748b', fontSize: 11 } },
-      { type: 'value', gridIndex: 1, splitLine: { lineStyle: { color: '#f1f5f9' } }, axisLabel: { color: '#64748b', fontSize: 10 } },
-    ],
-    dataZoom: [
-      { type: 'inside', xAxisIndex: [0, 1], start: Math.max(0, 100 - Math.ceil(6000 / bars.length)), end: 100 },
-      { type: 'slider', xAxisIndex: [0, 1], bottom: 5, height: 22, borderColor: '#cbd5e1', fillerColor: 'rgba(245,158,11,0.12)', textStyle: { color: '#64748b' } },
-    ],
-    series: [
-      {
-        name: 'K棒', type: 'candlestick', xAxisIndex: 0, yAxisIndex: 0,
-        data: ohlc,
-        itemStyle: {
-          color: '#ef4444',        // 陽線（漲）填充
-          color0: '#22c55e',       // 陰線（跌）填充
-          borderColor:  '#ef4444',
-          borderColor0: '#22c55e',
-        },
-        markLine: {
-          silent: true, symbol: 'none',
-          data: [{ yAxis: base, lineStyle: { color: '#ea580c', type: 'dashed', width: 1 } }],
-          label: { show: false },
-        },
-      },
-      {
-        name: '量', type: 'bar', xAxisIndex: 1, yAxisIndex: 1,
-        data: vols, barMaxWidth: 12,
-        itemStyle: {
-          color: (p) => (ohlc[p.dataIndex]?.[1] ?? 0) >= (ohlc[p.dataIndex]?.[0] ?? 0) ? '#ef4444' : '#22c55e'
-        },
-      },
-    ],
-  }, true)
+function toPositiveNumber(value) {
+  const number = toFiniteNumber(value)
+  return number != null && number > 0 ? number : null
+}
+
+function formatAxisNumber(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return ''
+  if (Math.abs(number) >= 10000) return `${(number / 10000).toFixed(1)}萬`
+  if (Math.abs(number) >= 1000) return Math.round(number).toLocaleString('zh-TW')
+  if (Number.isInteger(number)) return String(number)
+  return number.toFixed(2).replace(/\.?0+$/, '')
+}
+
+function formatPrice(value) {
+  if (value == null) return '--'
+  const number = Number(value)
+  if (!Number.isFinite(number)) return '--'
+  return number.toFixed(2).replace(/\.?0+$/, '')
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#039;')
+}
+
+function tickLabel(tick, index) {
+  const raw = tick?.datetime ?? tick?.time ?? ''
+  if (!raw) return String(index + 1)
+  const text = String(raw).replace('T', ' ')
+  const timePart = text.includes(' ') ? text.split(' ').pop() : text
+  if (/^\d{2}:\d{2}/.test(timePart)) return timePart.slice(0, 8)
+  return text
+}
+
+function barLabel(bar, index) {
+  const raw = bar?.time ?? bar?.datetime ?? bar?.date ?? ''
+  if (!raw) return String(index + 1)
+  const text = String(raw).replace('T', ' ')
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(text)) return `${text.slice(5, 10)} ${text.slice(11, 16)}`
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10)
+  return text
+}
+
+function normalizeBidAskTicks(ticks) {
+  return ticks
+    .map((tick, index) => ({
+      label: tickLabel(tick, index),
+      bidPrice: toPositiveNumber(tick?.bid_price),
+      bidVolume: toFiniteNumber(tick?.bid_volume) ?? 0,
+      askPrice: toPositiveNumber(tick?.ask_price),
+      askVolume: toFiniteNumber(tick?.ask_volume) ?? 0,
+      close: toPositiveNumber(tick?.close),
+    }))
+    .filter(item => item.bidPrice != null || item.askPrice != null)
+    .map((item, index) => {
+      const midPrice = item.bidPrice != null && item.askPrice != null
+        ? (item.bidPrice + item.askPrice) / 2
+        : item.bidPrice ?? item.askPrice ?? item.close
+      return { ...item, i: index, midPrice }
+    })
+}
+
+function normalizeBars(bars) {
+  return bars
+    .map((bar, index) => ({
+      label: barLabel(bar, index),
+      open: toFiniteNumber(bar?.open),
+      high: toFiniteNumber(bar?.high),
+      low: toFiniteNumber(bar?.low),
+      close: toFiniteNumber(bar?.close),
+      volume: toFiniteNumber(bar?.volume) ?? 0,
+    }))
+    .filter(item =>
+      item.open != null &&
+      item.high != null &&
+      item.low != null &&
+      item.close != null
+    )
+    .map((item, index) => ({ ...item, i: index }))
+}
+
+function paddedDomain(values, paddingRatio = 0.08) {
+  const numericValues = values.filter(value => Number.isFinite(value))
+  const low = min(numericValues)
+  const high = max(numericValues)
+  if (low == null || high == null) return [0, 1]
+  if (low === high) {
+    const pad = Math.max(Math.abs(low) * paddingRatio, 1)
+    return [low - pad, high + pad]
+  }
+  const pad = (high - low) * paddingRatio
+  return [low - pad, high + pad]
+}
+
+function xTicks(count, innerWidth) {
+  if (count <= 1) return [0]
+  const target = Math.max(2, Math.min(8, Math.floor(innerWidth / 105)))
+  const step = Math.max(1, Math.ceil((count - 1) / (target - 1)))
+  const ticks = []
+  for (let index = 0; index < count; index += step) ticks.push(index)
+  if (ticks[ticks.length - 1] !== count - 1) ticks.push(count - 1)
+  return ticks
+}
+
+function indexLabel(labels) {
+  return value => labels[Math.max(0, Math.min(labels.length - 1, Math.round(value)))] ?? ''
+}
+
+function aggregateVolumeBars(data, maxBars) {
+  if (data.length <= maxBars) return data
+  const bucketSize = data.length / maxBars
+  const buckets = []
+
+  for (let bucket = 0; bucket < maxBars; bucket += 1) {
+    const start = Math.floor(bucket * bucketSize)
+    const end = Math.min(data.length, Math.floor((bucket + 1) * bucketSize))
+    const slice = data.slice(start, end)
+    if (!slice.length) continue
+    const last = slice[slice.length - 1]
+    buckets.push({
+      ...last,
+      i: (slice[0].i + last.i) / 2,
+      volume: slice.reduce((sum, item) => sum + item.volume, 0),
+    })
+  }
+
+  return buckets
+}
+
+function drawAxes(svg, layout, x, y, labels, withVolume = true) {
+  const axisBottomY = withVolume ? layout.volumeBottom : layout.mainBottom
+  const tickValues = xTicks(labels.length, layout.innerWidth)
+
+  svg.append('g')
+    .attr('class', 'chart-grid')
+    .attr('transform', `translate(${layout.margin.left},0)`)
+    .call(
+      axisLeft(y)
+        .ticks(5)
+        .tickSize(-layout.innerWidth)
+        .tickFormat('')
+    )
+    .call(group => group.select('.domain').remove())
+
+  svg.append('g')
+    .attr('class', 'chart-axis chart-axis-y')
+    .attr('transform', `translate(${layout.margin.left},0)`)
+    .call(axisLeft(y).ticks(5).tickFormat(formatAxisNumber))
+    .call(group => group.select('.domain').remove())
+
+  svg.append('g')
+    .attr('class', 'chart-axis chart-axis-x')
+    .attr('transform', `translate(0,${axisBottomY})`)
+    .call(
+      axisBottom(x)
+        .tickValues(tickValues)
+        .tickFormat(indexLabel(labels))
+    )
+    .call(group => group.select('.domain').attr('stroke', CHART.border))
+}
+
+function drawVolumeAxis(svg, layout, yVolume) {
+  if (!yVolume || layout.volumeTop == null) return
+  svg.append('line')
+    .attr('class', 'chart-volume-divider')
+    .attr('x1', layout.margin.left)
+    .attr('x2', layout.width - layout.margin.right)
+    .attr('y1', layout.volumeTop)
+    .attr('y2', layout.volumeTop)
+
+  svg.append('g')
+    .attr('class', 'chart-axis chart-axis-volume')
+    .attr('transform', `translate(${layout.margin.left},0)`)
+    .call(axisLeft(yVolume).ticks(2).tickFormat(formatAxisNumber))
+    .call(group => group.select('.domain').remove())
+}
+
+function drawReferenceLine(svg, layout, y, value) {
+  if (value == null) return
+  const yPos = y(value)
+  if (yPos < layout.mainTop || yPos > layout.mainBottom) return
+
+  svg.append('line')
+    .attr('class', 'chart-reference-line')
+    .attr('x1', layout.margin.left)
+    .attr('x2', layout.width - layout.margin.right)
+    .attr('y1', yPos)
+    .attr('y2', yPos)
+}
+
+function drawVolumeBars(svg, layout, x, yVolume, data, colorForItem, maxWidth = 8) {
+  if (!yVolume || layout.volumeTop == null) return
+  const visibleBars = aggregateVolumeBars(data, Math.max(1, Math.floor(layout.innerWidth)))
+  const barSlot = layout.innerWidth / Math.max(visibleBars.length, 1)
+  const barWidth = Math.max(1, Math.min(maxWidth, barSlot * 0.72))
+
+  svg.append('g')
+    .attr('class', 'chart-volume-bars')
+    .selectAll('rect')
+    .data(visibleBars)
+    .join('rect')
+    .attr('x', item => x(item.i) - barWidth / 2)
+    .attr('y', item => yVolume(item.volume))
+    .attr('width', barWidth)
+    .attr('height', item => Math.max(1, layout.volumeBottom - yVolume(item.volume)))
+    .attr('fill', colorForItem)
+}
+
+function showTooltip(event, html) {
+  if (!chartEl.value || !tooltipEl.value) return
+  const [x, y] = d3Pointer(event, chartEl.value)
+  const tooltip = tooltipEl.value
+  tooltip.innerHTML = html
+  tooltip.style.opacity = '1'
+  tooltip.style.pointerEvents = 'none'
+
+  const host = chartEl.value.getBoundingClientRect()
+  const width = tooltip.offsetWidth || 170
+  const height = tooltip.offsetHeight || 72
+  const left = Math.max(8, Math.min(host.width - width - 8, x + 14))
+  const top = Math.max(8, Math.min(host.height - height - 8, y + 12))
+  tooltip.style.transform = `translate(${left}px, ${top}px)`
+}
+
+function hideTooltip() {
+  if (!tooltipEl.value) return
+  tooltipEl.value.style.opacity = '0'
+}
+
+function attachPointer(svg, layout, x, data, yForItem, tooltipForItem) {
+  const focus = svg.append('g').attr('class', 'chart-focus').style('display', 'none')
+  focus.append('line')
+    .attr('class', 'chart-focus-line')
+    .attr('y1', layout.mainTop)
+    .attr('y2', layout.volumeBottom ?? layout.mainBottom)
+  focus.append('circle').attr('class', 'chart-focus-dot').attr('r', 3.5)
+
+  svg.append('rect')
+    .attr('class', 'chart-pointer-overlay')
+    .attr('x', layout.margin.left)
+    .attr('y', layout.mainTop)
+    .attr('width', layout.innerWidth)
+    .attr('height', (layout.volumeBottom ?? layout.mainBottom) - layout.mainTop)
+    .on('mousemove', event => {
+      const [pointerX] = d3Pointer(event, svg.node())
+      const index = Math.max(0, Math.min(data.length - 1, Math.round(x.invert(pointerX))))
+      const item = data[index]
+      const focusX = x(item.i)
+      const focusY = yForItem(item)
+
+      focus.style('display', null)
+      focus.select('line').attr('x1', focusX).attr('x2', focusX)
+      focus.select('circle').attr('cx', focusX).attr('cy', focusY)
+      showTooltip(event, tooltipForItem(item))
+    })
+    .on('mouseleave', () => {
+      focus.style('display', 'none')
+      hideTooltip()
+    })
+}
+
+function drawEmptyChart(message) {
+  const size = getChartSize()
+  clearChart()
+  if (!size) return
+  select(chartEl.value)
+    .append('div')
+    .attr('class', 'chart-empty')
+    .text(message)
+}
+
+function drawLineLegend(svg, layout, items) {
+  const itemWidth = 58
+  const xStart = Math.max(
+    layout.margin.left,
+    layout.width - layout.margin.right - items.length * itemWidth
+  )
+
+  const legend = svg.append('g')
+    .attr('class', 'chart-legend')
+    .attr('transform', `translate(${xStart}, ${layout.mainTop + 2})`)
+
+  items.forEach((item, index) => {
+    const group = legend.append('g').attr('transform', `translate(${index * itemWidth}, 0)`)
+    group.append('line')
+      .attr('x1', 0)
+      .attr('x2', 18)
+      .attr('y1', 6)
+      .attr('y2', 6)
+      .attr('stroke', item.color)
+      .attr('stroke-width', 2)
+    group.append('text')
+      .attr('x', 23)
+      .attr('y', 10)
+      .attr('fill', '#64748b')
+      .attr('font-size', 11)
+      .attr('font-weight', 600)
+      .text(item.label)
+  })
+}
+
+function renderBidAskChart(ticks) {
+  const data = normalizeBidAskTicks(ticks)
+  if (!data.length) {
+    drawEmptyChart('尚無買賣價資料')
+    return
+  }
+
+  const size = getChartSize()
+  if (!size) return
+  const layout = createLayout(size, false)
+  const svg = createSvg(size)
+  const labels = data.map(item => item.label)
+  const priceValues = data.flatMap(item => [item.bidPrice, item.askPrice]).filter(value => value != null)
+  const x = scaleLinear()
+    .domain([0, Math.max(data.length - 1, 1)])
+    .range([layout.margin.left, layout.width - layout.margin.right])
+  const y = scaleLinear()
+    .domain(paddedDomain(priceValues))
+    .nice()
+    .range([layout.mainBottom, layout.mainTop])
+
+  drawAxes(svg, layout, x, y, labels, false)
+  drawReferenceLine(svg, layout, y, market.snapshot?.open ?? data[0]?.midPrice)
+
+  const bidLine = line()
+    .defined(item => item.bidPrice != null)
+    .x(item => x(item.i))
+    .y(item => y(item.bidPrice))
+  const askLine = line()
+    .defined(item => item.askPrice != null)
+    .x(item => x(item.i))
+    .y(item => y(item.askPrice))
+
+  svg.append('path')
+    .datum(data)
+    .attr('class', 'chart-line-path chart-line-bid')
+    .attr('d', bidLine)
+    .attr('stroke', CHART.green)
+
+  svg.append('path')
+    .datum(data)
+    .attr('class', 'chart-line-path chart-line-ask')
+    .attr('d', askLine)
+    .attr('stroke', CHART.red)
+
+  drawLineLegend(svg, layout, [
+    { label: '買價', color: CHART.green },
+    { label: '賣價', color: CHART.red },
+  ])
+
+  attachPointer(
+    svg,
+    layout,
+    x,
+    data,
+    item => y(item.midPrice),
+    item => [
+      `<b>${escapeHtml(item.label)}</b>`,
+      `買價 ${formatPrice(item.bidPrice)}　量 ${formatVolume(item.bidVolume)}`,
+      `賣價 ${formatPrice(item.askPrice)}　量 ${formatVolume(item.askVolume)}`,
+      `成交 ${formatPrice(item.close)}`,
+    ].join('<br>')
+  )
+}
+
+function renderKlineBars(rawBars, { base = null, emptyMessage = '尚無 K 線資料' } = {}) {
+  const data = normalizeBars(rawBars)
+  if (!data.length) {
+    drawEmptyChart(emptyMessage)
+    return
+  }
+
+  const size = getChartSize()
+  if (!size) return
+  const layout = createLayout(size, true)
+  const svg = createSvg(size)
+  const labels = data.map(item => item.label)
+  const x = scaleLinear()
+    .domain([0, Math.max(data.length - 1, 1)])
+    .range([layout.margin.left, layout.width - layout.margin.right])
+  const y = scaleLinear()
+    .domain(paddedDomain([
+      ...data.map(item => item.high),
+      ...data.map(item => item.low),
+    ]))
+    .nice()
+    .range([layout.mainBottom, layout.mainTop])
+  const yVolume = scaleLinear()
+    .domain([0, max(data, item => item.volume) || 1])
+    .nice()
+    .range([layout.volumeBottom, layout.volumeTop])
+  const candleSlot = layout.innerWidth / Math.max(data.length, 1)
+  const candleWidth = Math.max(2, Math.min(12, candleSlot * 0.62))
+
+  drawAxes(svg, layout, x, y, labels, true)
+  drawVolumeAxis(svg, layout, yVolume)
+  drawReferenceLine(svg, layout, y, base)
+
+  svg.append('g')
+    .attr('class', 'chart-candle-wicks')
+    .selectAll('line')
+    .data(data)
+    .join('line')
+    .attr('x1', item => x(item.i))
+    .attr('x2', item => x(item.i))
+    .attr('y1', item => y(item.high))
+    .attr('y2', item => y(item.low))
+    .attr('stroke', item => item.close >= item.open ? CHART.red : CHART.green)
+
+  svg.append('g')
+    .attr('class', 'chart-candle-bodies')
+    .selectAll('rect')
+    .data(data)
+    .join('rect')
+    .attr('x', item => x(item.i) - candleWidth / 2)
+    .attr('y', item => y(Math.max(item.open, item.close)))
+    .attr('width', candleWidth)
+    .attr('height', item => Math.max(1, Math.abs(y(item.open) - y(item.close))))
+    .attr('fill', item => item.close >= item.open ? CHART.red : CHART.green)
+    .attr('stroke', item => item.close >= item.open ? CHART.red : CHART.green)
+
+  drawVolumeBars(
+    svg,
+    layout,
+    x,
+    yVolume,
+    data,
+    item => item.close >= item.open ? CHART.red : CHART.green,
+    12
+  )
+
+  attachPointer(
+    svg,
+    layout,
+    x,
+    data,
+    item => y(item.close),
+    item => [
+      `<b>${escapeHtml(item.label)}</b>`,
+      `開 ${formatPrice(item.open)}　收 ${formatPrice(item.close)}`,
+      `<span class="tooltip-low">低 ${formatPrice(item.low)}</span>　<span class="tooltip-high">高 ${formatPrice(item.high)}</span>`,
+      `量 ${formatVolume(item.volume)}`,
+    ].join('<br>')
+  )
+}
+
+function renderDailyKlineChart(bars) {
+  renderKlineBars(bars, { emptyMessage: '尚無區間 K 線資料' })
 }
 
 function drawChart() {
   nextTick(() => {
-    // 若 ECharts 實例已存在，但 DOM 元素已經因為 v-if 重新建立而改變，則需銷毀重建
-    if (chart && chart.getDom() !== chartEl.value) {
-      chart.dispose()
-      chart = null
-    }
-    
-    if (!chart) initChart()
-    const t = market.ticks
-    if (activeTab.value === 'tick')  renderTickChart(t)
-    if (activeTab.value === 'price') renderPriceChart(t)
-    if (activeTab.value === 'kline') renderKlineChart(t)
+    if (!chartEl.value) return
+    if (drawRaf) cancelAnimationFrame(drawRaf)
+    drawRaf = requestAnimationFrame(() => {
+      drawRaf = 0
+
+      if (activeMode.value === 'history') {
+        renderDailyKlineChart(market.rangeKbars[historyRange.value] ?? [])
+        return
+      }
+
+      renderBidAskChart(market.ticks)
+    })
   })
 }
 
-// 當 store 資料更新時重繪（初次查詢 or 靜默刷新）
-watch(() => market.data, (v) => { if (v) drawChart() })
-// 輪詢增量 append 後也觸發重繪
-watch(() => market.allTicks.length, () => { if (market.hasData) drawChart() })
-watch(activeTab, () => { if (market.hasData) drawChart() })
+// 當 store 資料更新時重繪（初次查詢 / 手動重新整理 / 歷史切換）
+watch(() => market.data, async value => {
+  if (!value) return
+  if (activeMode.value === 'history') await market.fetchRangeHistory(historyRange.value)
+  drawChart()
+})
+watch(() => market.displayName, value => {
+  if (value) stockSearchQuery.value = value
+})
+watch(() => market.allTicks.length, () => { if (market.hasData && activeMode.value === 'realtime') drawChart() })
+watch(() => market.rangeKbars[historyRange.value]?.length, () => { if (activeMode.value === 'history') drawChart() })
 
-// Resize observer
-let resizeObs = null
-watch(chartEl, (el) => {
-  if (!el) return
+watch(chartEl, el => {
   resizeObs?.disconnect()
-  resizeObs = new ResizeObserver(() => chart?.resize())
+  if (!el) return
+  resizeObs = new ResizeObserver(() => drawChart())
   resizeObs.observe(el)
+  drawChart()
 })
 
 onUnmounted(() => {
-  market.stopPolling()
   resizeObs?.disconnect()
-  chart?.dispose()
+  if (drawRaf) cancelAnimationFrame(drawRaf)
+  clearChart()
 })
 
 // ── Utils ─────────────────────────────────────────────────────
@@ -474,7 +808,6 @@ function barW(vol) {
 }
 
 .search-bar-wrapper {
-  padding: 16px 16px 4px;
   flex-shrink: 0;
 }
 
@@ -547,10 +880,10 @@ function barW(vol) {
   box-shadow: 0 1px 3px rgba(0,0,0,0.02);
 }
 .stock-title-group { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.stock-code-badge {
+.stock-name-badge {
   background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 5px;
   padding: 2px 10px; font-size: 13px; font-weight: 700; color: #1a5ea8;
-  font-family: 'JetBrains Mono', monospace; letter-spacing: 0.08em;
+  letter-spacing: 0;
 }
 .stock-price  { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }
 .stock-change { font-size: 13px; font-weight: 600; }
@@ -574,52 +907,6 @@ function barW(vol) {
 }
 .refresh-btn:hover { color: #1a5ea8; }
 
-/* ── 輪詢控制列 ─────────────────────────────────── */
-.poll-controls {
-  display: flex; align-items: center; gap: 5px;
-  background: #f1f5f9; border: 1px solid #e2e8f0;
-  border-radius: 20px; padding: 3px 8px 3px 6px;
-}
-
-/* 狀態指示燈 */
-.poll-dot {
-  width: 7px; height: 7px; border-radius: 50%;
-  background: #cbd5e1; flex-shrink: 0;
-  transition: background 0.3s;
-}
-.poll-dot--active {
-  background: #22c55e;
-  animation: pulse-dot 1.8s ease-in-out infinite;
-}
-.poll-dot--refreshing {
-  background: #f59e0b;
-  animation: pulse-dot 0.6s ease-in-out infinite;
-}
-@keyframes pulse-dot {
-  0%, 100% { opacity: 1;   transform: scale(1); }
-  50%       { opacity: 0.5; transform: scale(1.3); }
-}
-
-/* 間隔 select */
-.poll-select {
-  border: none; background: transparent;
-  font-size: 11px; color: #475569; font-weight: 600;
-  cursor: pointer; outline: none; padding: 0 2px;
-}
-.poll-select:disabled { color: #94a3b8; cursor: default; }
-
-/* 開始 / 停止 按鈕 */
-.poll-toggle-btn {
-  display: inline-flex; align-items: center; gap: 3px;
-  border: none; border-radius: 12px; cursor: pointer;
-  font-size: 11px; font-weight: 600; padding: 2px 7px;
-  background: #1a5ea8; color: #fff;
-  transition: background 0.15s, transform 0.1s;
-}
-.poll-toggle-btn:hover { background: #1e40af; transform: scale(1.03); }
-.poll-toggle-btn--stop { background: #ef4444; }
-.poll-toggle-btn--stop:hover { background: #dc2626; }
-
 /* Chart + Book */
 .chart-and-book { flex: 1; display: flex; gap: 10px; overflow: hidden; min-height: 0; }
 
@@ -629,6 +916,7 @@ function barW(vol) {
   flex-direction: column; min-width: 0;
   box-shadow: 0 1px 3px rgba(0,0,0,0.02);
 }
+.chart-tabs-wrapper { display: flex; gap: 16px; flex-wrap: wrap; }
 .chart-tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; }
 .chart-tab {
   padding: 5px 14px; background: none; border: none;
@@ -638,7 +926,98 @@ function barW(vol) {
 }
 .chart-tab:hover  { color: #334155; }
 .chart-tab.active { color: #1a5ea8; border-bottom-color: #1a5ea8; }
-.echarts-canvas   { flex: 1; width: 100%; min-height: 0; }
+.d3-chart {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.d3-chart :deep(.d3-chart-svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.d3-chart :deep(.chart-empty) {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  font-size: 13px;
+  font-weight: 600;
+}
+.chart-tooltip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  max-width: 230px;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: rgba(255,255,255,0.96);
+  color: #334155;
+  font-size: 12px;
+  line-height: 1.55;
+  box-shadow: 0 10px 24px rgba(15,23,42,0.12);
+  opacity: 0;
+  transform: translate(8px, 8px);
+  transition: opacity 0.08s ease;
+  white-space: nowrap;
+}
+:deep(.chart-axis text) {
+  fill: #64748b;
+  font-size: 11px;
+}
+:deep(.chart-axis line),
+:deep(.chart-axis path) {
+  stroke: #cbd5e1;
+}
+:deep(.chart-grid line) {
+  stroke: #f1f5f9;
+  shape-rendering: crispEdges;
+}
+:deep(.chart-line-path) {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+:deep(.chart-volume-divider) {
+  stroke: #e2e8f0;
+}
+:deep(.chart-reference-line) {
+  stroke: #ea580c;
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+:deep(.chart-candle-wicks line) {
+  stroke-width: 1;
+}
+:deep(.chart-candle-bodies rect) {
+  shape-rendering: crispEdges;
+}
+:deep(.chart-volume-bars rect) {
+  opacity: 0.72;
+}
+:deep(.chart-pointer-overlay) {
+  fill: transparent;
+  pointer-events: all;
+}
+:deep(.chart-focus-line) {
+  stroke: #94a3b8;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+:deep(.chart-focus-dot) {
+  fill: #ffffff;
+  stroke: #1a5ea8;
+  stroke-width: 2;
+}
+:deep(.tooltip-low) { color: #22c55e; }
+:deep(.tooltip-high) { color: #ef4444; }
 
 /* Order Book */
 .order-book-panel {

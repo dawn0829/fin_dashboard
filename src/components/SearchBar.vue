@@ -1,325 +1,594 @@
 <template>
-  <div class="search-bar-container">
-    <!-- 快速標籤 -->
-    <div class="sb-tags">
-      <button v-for="s in quickStocks" :key="s" class="sb-tag" @click="quickQuery(s)">
-        {{ s }}
-      </button>
+  <div class="search-bar-container" :class="{ compact }">
+    <slot name="leading" />
+
+    <div class="filter-group">
+      <label class="quick-label" :for="marketSelectId">市場</label>
+      <select :id="marketSelectId" v-model="marketModel" class="filter-select" @change="scheduleSearch({ force: true })">
+        <option value="all">全部</option>
+        <option value="TWSE">上市</option>
+        <option value="TPEx">上櫃</option>
+      </select>
     </div>
 
-    <!-- 搜尋框區塊 -->
-    <div class="sb-search">
-      <div class="sb-input-wrap">
-        <svg class="sb-search-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
-          fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
-        </svg>
-        <input
-          id="sb-stock-input"
-          v-model="inputCode"
-          class="sb-input"
-          type="text"
-          placeholder="股票代號"
-          @keydown.enter="handleQuery"
-          maxlength="10"
-          autocomplete="off"
-          spellcheck="false"
-        />
-        
-        <!-- 兩個按鈕放在 input 裡面 -->
-        <div class="sb-actions">
-          <button v-if="inputCode" class="sb-clear" @click="inputCode = ''" title="清除">✕</button>
+    <div class="filter-group">
+      <label class="quick-label">產業</label>
+      <div class="industry-filter">
+        <button
+          type="button"
+          class="filter-button"
+          :class="{ active: !!industryModel }"
+          @click="showIndustryMenu = !showIndustryMenu"
+        >
+          <SlidersHorizontal :size="15" />
+          <span>{{ selectedIndustryLabel }}</span>
+        </button>
+        <div v-if="showIndustryMenu" class="industry-menu">
           <button
-            class="sb-btn"
-            :class="{ 'sb-btn--loading': market.isLoading }"
-            :disabled="market.isLoading || !inputCode.trim()"
-            @click="handleQuery"
+            v-for="group in industryOptions"
+            :key="group.value || 'all'"
+            type="button"
+            class="industry-option"
+            :class="{ active: industryModel === group.value }"
+            @click="selectIndustry(group.value)"
           >
-            <span v-if="market.isLoading" class="sb-spinner" />
-            <span v-else>查詢</span>
+            <Check v-if="industryModel === group.value" :size="14" />
+            <span v-else class="check-placeholder" />
+            {{ group.label }}
           </button>
-        </div>
-
-        <!-- Dropdown for autocomplete -->
-        <div v-if="showDropdown && searchResults.length" class="sb-dropdown">
-          <div 
-            v-for="item in searchResults" 
-            :key="item.stock_code"
-            class="sb-dropdown-item"
-            @click="selectResult(item)"
-          >
-            <span class="sb-dropdown-code">{{ item.stock_code }}</span>
-            <span class="sb-dropdown-name">{{ item.stock_name }}</span>
-            <span class="sb-dropdown-market">{{ item.market }}</span>
-          </div>
         </div>
       </div>
     </div>
+
+    <slot name="filters" />
+
+    <div class="filter-group search-group">
+      <label class="quick-label" :for="searchInputId">搜尋</label>
+      <div class="input-wrap">
+        <Search class="search-icon" :size="16" />
+        <input
+          :id="searchInputId"
+          v-model.trim="searchModel"
+          class="filter-input"
+          type="search"
+          :placeholder="placeholder"
+          autocomplete="off"
+          spellcheck="false"
+          @focus="openSuggestions"
+          @input="scheduleSearch()"
+          @keydown.enter.prevent="handleSubmit"
+        />
+        <button
+          v-if="searchModel"
+          type="button"
+          class="clear-btn"
+          title="清除"
+          @click="clearSearch"
+        >
+          <X :size="15" />
+        </button>
+
+        <div v-if="showResults && showDropdown" class="search-dropdown">
+          <div v-if="isSearching" class="dropdown-empty">搜尋中</div>
+          <div v-else-if="searchError" class="dropdown-empty dropdown-error">{{ searchError }}</div>
+          <div v-else-if="!searchResults.length" class="dropdown-empty">
+            {{ hasSearchCondition ? '查無符合條件的公司' : '輸入公司名稱開始搜尋' }}
+          </div>
+          <template v-else>
+            <button
+              v-for="item in searchResults"
+              :key="`${item.market}-${item.stock_code}`"
+              type="button"
+              class="dropdown-item"
+              @click="selectStock(item)"
+            >
+              <span class="dropdown-name">{{ item.stock_name }}</span>
+              <span class="dropdown-meta">{{ industryLabel(item.industry_group) || item.industry_name || '未分類' }}</span>
+            </button>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <button v-if="showReset" class="reset-link" type="button" @click="resetFilters">重置</button>
+    <button v-if="showRefresh" class="refresh-link" type="button" title="重新整理" @click="$emit('refresh')">
+      <RefreshCw :size="16" />
+    </button>
+
+    <slot name="actions" />
   </div>
 </template>
 
 <script setup>
-import { ref, watch, onMounted, onUnmounted } from 'vue'
-import { useMarketStore } from '@/stores/marketStore.js'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { Check, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-vue-next'
+import { fetchIndustryGroups } from '@/services/financialApi.js'
+import { searchStocks } from '@/services/marketApi.js'
 
-const market = useMarketStore()
-const inputCode = ref(market.stockCode || '')
-const quickStocks = ['2330', '2317', '0050', '2454']
+const props = defineProps({
+  modelValue: { type: String, default: '' },
+  market: { type: String, default: 'all' },
+  industryGroup: { type: String, default: '' },
+  placeholder: { type: String, default: '公司名稱 / 產業' },
+  showResults: { type: Boolean, default: true },
+  showReset: { type: Boolean, default: true },
+  showRefresh: { type: Boolean, default: false },
+  selectFirstOnSubmit: { type: Boolean, default: true },
+  resultLimit: { type: Number, default: 30 },
+  compact: { type: Boolean, default: false },
+  idPrefix: { type: String, default: 'stock-search' },
+})
 
-const searchResults = ref([])
+const emit = defineEmits([
+  'update:modelValue',
+  'update:market',
+  'update:industryGroup',
+  'submit',
+  'select-stock',
+  'reset',
+  'refresh',
+])
+
+const fallbackIndustryOptions = [
+  { value: '', label: '全部' },
+  { value: 'semiconductor', label: '半導體' },
+  { value: 'finance', label: '金融' },
+  { value: 'aviation', label: '航空/航運' },
+  { value: 'electronics', label: '電子科技' },
+  { value: 'biotech', label: '生技醫療' },
+  { value: 'construction', label: '建材營造' },
+  { value: 'energy_green', label: '能源綠能' },
+  { value: 'consumer', label: '消費服務' },
+  { value: 'traditional', label: '傳產製造' },
+  { value: 'other', label: '其他' },
+]
+
+const industryOptions = ref(fallbackIndustryOptions)
+const showIndustryMenu = ref(false)
 const showDropdown = ref(false)
+const searchResults = ref([])
+const isSearching = ref(false)
+const searchError = ref('')
 let searchTimeout = null
+let requestSerial = 0
 
-watch(inputCode, (newVal) => {
-  if (!newVal.trim()) {
-    searchResults.value = []
-    showDropdown.value = false
-    return
-  }
-  
-  if (newVal === market.stockCode) {
-    return
-  }
+const searchInputId = computed(() => `${props.idPrefix}-input`)
+const marketSelectId = computed(() => `${props.idPrefix}-market`)
 
-  clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(async () => {
-    try {
-      const res = await fetch(`/api/market-data/stocks/search?q=${encodeURIComponent(newVal.trim())}`)
-      if (res.ok) {
-        searchResults.value = await res.json()
-        showDropdown.value = true
-      }
-    } catch (e) {
-      console.error(e)
-    }
-  }, 300)
+const searchModel = computed({
+  get: () => props.modelValue,
+  set: value => emit('update:modelValue', value),
 })
 
-watch(() => market.stockCode, (newVal) => {
-  if (newVal) {
-    inputCode.value = newVal
-    showDropdown.value = false
-  }
+const marketModel = computed({
+  get: () => props.market || 'all',
+  set: value => emit('update:market', value),
 })
 
-function handleQuery() {
-  const code = inputCode.value.trim()
-  if (!code || market.isLoading) return
-  showDropdown.value = false
-  market.query(code)
-}
+const industryModel = computed({
+  get: () => props.industryGroup || '',
+  set: value => emit('update:industryGroup', value),
+})
 
-function quickQuery(code) {
-  inputCode.value = code
-  showDropdown.value = false
-  market.query(code)
-}
+const selectedIndustryLabel = computed(() => {
+  return industryOptions.value.find(group => group.value === industryModel.value)?.label ?? '全部'
+})
 
-function selectResult(item) {
-  inputCode.value = item.stock_code
-  showDropdown.value = false
-  market.query(item.stock_code)
-}
+const hasSearchCondition = computed(() => {
+  return !!searchModel.value.trim() || !!industryModel.value || marketModel.value !== 'all'
+})
 
-function handleClickOutside(e) {
-  if (!e.target.closest('.sb-input-wrap')) {
-    showDropdown.value = false
-  }
-}
-
-onMounted(() => {
+onMounted(async () => {
   document.addEventListener('click', handleClickOutside)
+  await loadIndustryGroups()
 })
 
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
+  window.clearTimeout(searchTimeout)
 })
+
+async function loadIndustryGroups() {
+  try {
+    const result = await fetchIndustryGroups()
+    const groups = result.results ?? []
+    industryOptions.value = [
+      { value: '', label: '全部' },
+      ...groups.map(group => ({ value: group.value, label: group.label })),
+    ]
+  } catch (error) {
+    industryOptions.value = fallbackIndustryOptions
+  }
+}
+
+async function runSearch({ force = false } = {}) {
+  if (!props.showResults) return
+  if (!hasSearchCondition.value && !force) {
+    searchResults.value = []
+    showDropdown.value = false
+    return
+  }
+
+  const serial = ++requestSerial
+  isSearching.value = true
+  searchError.value = ''
+  showDropdown.value = true
+
+  try {
+    const results = await searchStocks(searchModel.value.trim(), {
+      market: marketModel.value,
+      industryGroup: industryModel.value,
+      limit: props.resultLimit,
+    })
+    if (serial === requestSerial) searchResults.value = results
+  } catch (error) {
+    if (serial === requestSerial) {
+      searchResults.value = []
+      searchError.value = error.message || '股票搜尋失敗'
+    }
+  } finally {
+    if (serial === requestSerial) isSearching.value = false
+  }
+}
+
+function scheduleSearch(options = {}) {
+  window.clearTimeout(searchTimeout)
+  if (!props.showResults) return
+  searchTimeout = window.setTimeout(() => runSearch(options), 250)
+}
+
+function openSuggestions() {
+  if (!props.showResults) return
+  if (hasSearchCondition.value) {
+    runSearch({ force: true })
+  } else {
+    showDropdown.value = true
+  }
+}
+
+function clearSearch() {
+  searchModel.value = ''
+  searchResults.value = []
+  showDropdown.value = false
+}
+
+function resetFilters() {
+  searchModel.value = ''
+  marketModel.value = 'all'
+  industryModel.value = ''
+  searchResults.value = []
+  showDropdown.value = false
+  showIndustryMenu.value = false
+  emit('reset')
+}
+
+function selectIndustry(value) {
+  industryModel.value = value
+  showIndustryMenu.value = false
+  if (props.showResults && (searchModel.value.trim() || value || marketModel.value !== 'all')) {
+    scheduleSearch({ force: true })
+  } else {
+    searchResults.value = []
+    showDropdown.value = false
+  }
+}
+
+function handleSubmit() {
+  const firstResult = searchResults.value[0]
+  if (props.showResults && props.selectFirstOnSubmit && firstResult) {
+    selectStock(firstResult)
+    return
+  }
+
+  emit('submit', {
+    query: searchModel.value.trim(),
+    market: marketModel.value,
+    industryGroup: industryModel.value,
+  })
+}
+
+function selectStock(item) {
+  searchModel.value = item.stock_name
+  showDropdown.value = false
+  emit('select-stock', item)
+}
+
+function industryLabel(value) {
+  if (!value) return ''
+  return industryOptions.value.find(group => group.value === value)?.label ?? value
+}
+
+function handleClickOutside(event) {
+  if (!event.target?.closest?.('.search-bar-container')) {
+    showDropdown.value = false
+    showIndustryMenu.value = false
+  }
+}
 </script>
 
 <style scoped>
 .search-bar-container {
+  flex: 0 0 auto;
   display: flex;
-  flex-direction: row; /* 水平排列 */
-  justify-content: flex-start; /* 靠最左側 */
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  background: transparent; /* 移除外框背景，讓它融入 header 上方 */
   width: 100%;
-}
-
-.sb-search {
-  display: flex;
-  align-items: center;
-  width: 280px; /* 給予適當寬度 */
-}
-
-.sb-input-wrap {
-  position: relative;
-  flex: 1;
-  display: flex;
-  align-items: center;
-}
-
-.sb-search-icon {
-  position: absolute;
-  left: 12px;
-  color: #94a3b8;
-  pointer-events: none;
-}
-
-.sb-input {
-  width: 100%;
-  padding: 8px 90px 8px 36px; /* 右側留空間給兩個按鈕 */
+  padding: 18px 30px;
   background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 20px; /* 圓角膠囊造型 */
-  color: #1e293b;
-  font-size: 14px;
-  outline: none;
-  font-family: 'JetBrains Mono', 'Courier New', monospace;
-  letter-spacing: 0.06em;
-  transition: border-color 0.2s, box-shadow 0.2s;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+  border-bottom: 1px solid #e1e4e8;
 }
 
-.sb-input:focus {
-  border-color: #1a5ea8;
-  box-shadow: 0 0 0 2px rgba(26, 94, 168, 0.15);
+.search-bar-container.compact {
+  padding: 12px 14px;
+  border: 1px solid #e1e4e8;
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
-.sb-input::placeholder { color: #94a3b8; font-family: 'Inter', sans-serif; letter-spacing: normal; }
-
-/* 放在 input 裡面的按鈕群組 */
-.sb-actions {
-  position: absolute;
-  right: 4px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.sb-clear {
-  background: none;
-  border: none;
-  color: #94a3b8;
-  cursor: pointer;
-  font-size: 12px;
-  padding: 4px;
-  border-radius: 50%;
-  transition: all 0.15s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-}
-
-.sb-clear:hover { color: #64748b; background: #f1f5f9; }
-
-.sb-btn {
-  padding: 5px 12px;
-  background: linear-gradient(135deg, #1a5ea8, #004f99);
-  border: none;
-  border-radius: 16px;
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.2s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 48px;
-}
-
-.sb-btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #2563eb, #1a5ea8);
-  box-shadow: 0 2px 6px rgba(26, 94, 168, 0.3);
-}
-
-.sb-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-.sb-spinner {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  border: 2px solid rgba(255,255,255,0.3);
-  border-top-color: #fff;
-  border-radius: 50%;
-  animation: sb-spin 0.7s linear infinite;
-}
-
-@keyframes sb-spin { to { transform: rotate(360deg); } }
-
-/* ── Quick Tags ─────────────────────────────────── */
-.sb-tags {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.sb-tag {
-  padding: 4px 10px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 14px;
-  color: #64748b;
-  font-size: 11px;
-  cursor: pointer;
-  font-family: 'JetBrains Mono', monospace;
-  transition: all 0.15s;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.02);
-}
-.sb-tag:hover { border-color: #1a5ea8; color: #1a5ea8; background: #f8fafc; }
-
-/* ── Dropdown ───────────────────────────────────── */
-.sb-dropdown {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  width: 100%;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-  max-height: 300px;
-  overflow-y: auto;
-  z-index: 100;
-  padding: 4px 0;
-}
-
-.sb-dropdown-item {
-  padding: 8px 16px;
+.filter-group {
   display: flex;
   align-items: center;
   gap: 8px;
-  cursor: pointer;
-  transition: background 0.2s;
 }
 
-.sb-dropdown-item:hover {
-  background: #f1f5f9;
-}
-
-.sb-dropdown-code {
-  font-family: 'JetBrains Mono', monospace;
+.quick-label {
+  font-size: 13px;
   font-weight: 600;
-  color: #1a5ea8;
-  width: 60px;
+  color: #4b5563;
+  white-space: nowrap;
 }
 
-.sb-dropdown-name {
-  color: #1e293b;
-  flex: 1;
+.filter-select,
+.filter-input,
+.filter-button {
+  height: 36px;
+  border: 1px solid #d1d5da;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #374151;
+  font-size: 14px;
+  transition: border-color 0.2s, box-shadow 0.2s, color 0.2s;
 }
 
-.sb-dropdown-market {
-  font-size: 11px;
+.filter-select {
+  padding: 0 12px;
+}
+
+.filter-input {
+  width: 100%;
+  padding: 0 38px 0 36px;
+  outline: none;
+}
+
+.filter-input:focus,
+.filter-select:focus {
+  outline: none;
+  border-color: #215f9a;
+  box-shadow: 0 0 0 2px rgba(33, 95, 154, 0.1);
+}
+
+.filter-input::placeholder {
   color: #94a3b8;
-  background: #f8fafc;
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid #e2e8f0;
+}
+
+.filter-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  cursor: pointer;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.filter-button:hover,
+.filter-button.active {
+  border-color: #215f9a;
+  color: #215f9a;
+  box-shadow: 0 0 0 2px rgba(33, 95, 154, 0.08);
+}
+
+.industry-filter,
+.input-wrap {
+  position: relative;
+}
+
+.search-group {
+  flex: 1 1 280px;
+  min-width: 240px;
+  margin-left: auto;
+}
+
+.input-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-icon {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  color: #94a3b8;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.clear-btn {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.clear-btn:hover {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.industry-menu,
+.search-dropdown {
+  position: absolute;
+  z-index: 100;
+  background: #ffffff;
+  border: 1px solid #d1d5da;
+  border-radius: 8px;
+  box-shadow: 0 12px 24px rgba(15, 23, 42, 0.14);
+}
+
+.industry-menu {
+  top: calc(100% + 6px);
+  right: 0;
+  width: 168px;
+  padding: 6px;
+}
+
+.industry-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #374151;
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+}
+
+.industry-option:hover,
+.industry-option.active {
+  background: #f0f7ff;
+  color: #215f9a;
+}
+
+.check-placeholder {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.search-dropdown {
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(460px, 100vw - 48px);
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.dropdown-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dropdown-item:hover {
+  background: #f0f7ff;
+}
+
+.dropdown-name {
+  min-width: 0;
+  overflow: hidden;
+  color: #1d1d1f;
+  font-size: 14px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dropdown-meta {
+  color: #64748b;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.dropdown-empty {
+  padding: 16px 12px;
+  color: #64748b;
+  font-size: 13px;
+  text-align: center;
+}
+
+.dropdown-error {
+  color: #dc2626;
+}
+
+.reset-link,
+.refresh-link {
+  border: none;
+  background: none;
+  color: #0066cc;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 0;
+}
+
+.refresh-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #d1d5da;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.reset-link:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 840px) {
+  .search-bar-container {
+    padding: 14px;
+  }
+
+  .search-bar-container.compact {
+    padding: 12px;
+  }
+
+  .search-group {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
+  .filter-group {
+    flex: 1 1 auto;
+  }
+
+  .input-wrap,
+  .industry-filter,
+  .filter-button,
+  .filter-select {
+    width: 100%;
+  }
+
+  .filter-button {
+    justify-content: center;
+  }
 }
 </style>
-
