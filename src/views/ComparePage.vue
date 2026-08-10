@@ -22,17 +22,15 @@
             <div class="search-box">
               <button
                 type="button"
-                class="selector-trigger"
+                class="selector-trigger company-name-cell justify-center"
                 @click="openStockModal(index)"
               >
+                <component v-if="slot.data" :is="getIndustryIcon(slot.data.industryGroup)" class="company-icon" />
                 {{ slot.data?.stockName || slot.query || '點擊選擇公司' }}
               </button>
             </div>
-            <div v-if="slot.data" class="selected-info">
-              <div class="case-district">{{ slot.data.stockName }}</div>
-            </div>
-            <div v-else class="empty-placeholder">
-              {{ slot.error || '選擇公司進行比較' }}
+            <div v-if="slot.error" class="empty-placeholder error-text" style="color: #dc2626; min-height: 30px; font-size: 16px;">
+              {{ slot.error }}
             </div>
           </div>
         </div>
@@ -40,14 +38,6 @@
     </div>
 
     <div class="compare-content-area">
-      <button
-        v-if="headerCollapsed"
-        class="expand-header-btn"
-        type="button"
-        @click="toggleHeader"
-      >
-        ⌄ 展開選股搜尋
-      </button>
 
       <div v-if="isLoading" class="empty-state">
         <div class="loading-bar"></div>
@@ -67,7 +57,8 @@
           </h3>
           <div class="compare-row">
             <div class="row-label">公司名稱</div>
-            <div v-for="(slot, idx) in stockSlots" :key="idx" class="row-value highlight">
+            <div v-for="(slot, idx) in stockSlots" :key="idx" class="row-value highlight company-name-cell">
+              <component v-if="slot.data" :is="getIndustryIcon(slot.data.industryGroup)" class="company-icon" />
               {{ slot.data?.stockName || '-' }}
             </div>
           </div>
@@ -134,7 +125,10 @@
           </h3>
           <div class="history-grid">
             <div v-for="(slot, idx) in stockSlots" :key="idx" class="history-column">
-              <div class="history-title">{{ slot.data?.stockName || '-' }}</div>
+              <div class="history-title company-name-cell">
+                <component v-if="slot.data" :is="getIndustryIcon(slot.data.industryGroup)" class="company-icon" />
+                {{ slot.data?.stockName || '-' }}
+              </div>
               <div v-if="slot.data?.epsHistory?.length" class="eps-bars">
                 <div v-for="item in slot.data.epsHistory.slice(0, 6)" :key="`${item.report_year}-${item.report_quarter}`" class="eps-bar-row">
                   <span>{{ item.report_year }}Q{{ item.report_quarter }}</span>
@@ -184,6 +178,18 @@ import {
   fetchEpsHistory,
 } from '@/services/financialApi.js'
 import SearchBar from '@/components/SearchBar.vue'
+import {
+  Cpu,
+  Landmark,
+  Plane,
+  Monitor,
+  Microscope,
+  HardHat,
+  Leaf,
+  ShoppingCart,
+  Factory,
+  Box
+} from 'lucide-vue-next'
 
 const industryGroups = [
   { value: 'semiconductor', label: '半導體' },
@@ -384,6 +390,22 @@ function diffClass(row, index) {
 
 function groupLabel(value) {
   return industryGroups.find((group) => group.value === value)?.label ?? value
+}
+
+function getIndustryIcon(group) {
+  switch (group) {
+    case 'semiconductor': return Cpu
+    case 'finance': return Landmark
+    case 'aviation': return Plane
+    case 'electronics': return Monitor
+    case 'biotech': return Microscope
+    case 'construction': return HardHat
+    case 'energy_green': return Leaf
+    case 'consumer': return ShoppingCart
+    case 'traditional': return Factory
+    case 'other': return Box
+    default: return Box
+  }
 }
 
 function formatNumber(value) {
@@ -605,26 +627,6 @@ function epsBarWidth(value, rows) {
   transform: translateX(-50%) scale(1.1);
 }
 
-.expand-header-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 20px auto 0;
-  padding: 8px 16px;
-  background: #f5f5f7;
-  border: 1px solid #d2d2d7;
-  border-radius: 20px;
-  font-size: 14px;
-  color: #0066cc;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.expand-header-btn:hover {
-  background: #eef1f5;
-  text-decoration: underline;
-}
-
 .compare-content-area {
   flex: 1;
   min-height: 0;
@@ -698,6 +700,23 @@ function epsBarWidth(value, rows) {
 .row-value.highlight {
   font-weight: 800;
   color: #215f9a;
+}
+
+.company-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.company-name-cell.justify-center {
+  justify-content: center;
+}
+
+.company-icon {
+  width: 22px;
+  height: 22px;
+  color: #215f9a;
+  flex-shrink: 0;
 }
 
 .row-value-with-diff {

@@ -17,7 +17,7 @@
         <button
           type="button"
           class="filter-button"
-          :class="{ active: !!industryModel }"
+          :class="{ active: selectedIndustryValues.length > 0 }"
           @click="showIndustryMenu = !showIndustryMenu"
         >
           <SlidersHorizontal :size="15" />
@@ -29,10 +29,10 @@
             :key="group.value || 'all'"
             type="button"
             class="industry-option"
-            :class="{ active: industryModel === group.value }"
+            :class="{ active: isIndustrySelected(group.value) }"
             @click="selectIndustry(group.value)"
           >
-            <Check v-if="industryModel === group.value" :size="14" />
+            <Check v-if="isIndustrySelected(group.value)" :size="14" />
             <span v-else class="check-placeholder" />
             {{ group.label }}
           </button>
@@ -108,7 +108,7 @@ import { searchStocks } from '@/services/marketApi.js'
 const props = defineProps({
   modelValue: { type: String, default: '' },
   market: { type: String, default: 'all' },
-  industryGroup: { type: String, default: '' },
+  industryGroup: { type: [String, Array], default: '' },
   placeholder: { type: String, default: '公司名稱 / 產業' },
   showResults: { type: Boolean, default: true },
   showReset: { type: Boolean, default: true },
@@ -170,12 +170,22 @@ const industryModel = computed({
   set: value => emit('update:industryGroup', value),
 })
 
+const selectedIndustryValues = computed(() => {
+  const value = industryModel.value
+  return Array.isArray(value) ? value.filter(Boolean) : value ? [value] : []
+})
+
 const selectedIndustryLabel = computed(() => {
-  return industryOptions.value.find(group => group.value === industryModel.value)?.label ?? '全部'
+  const selected = selectedIndustryValues.value
+  if (!selected.length) return '全部'
+  if (selected.length === 1) {
+    return industryOptions.value.find(group => group.value === selected[0])?.label ?? selected[0]
+  }
+  return `已選 ${selected.length} 類`
 })
 
 const hasSearchCondition = computed(() => {
-  return !!searchModel.value.trim() || !!industryModel.value || marketModel.value !== 'all'
+  return !!searchModel.value.trim() || selectedIndustryValues.value.length > 0 || marketModel.value !== 'all'
 })
 
 onMounted(async () => {
@@ -217,7 +227,9 @@ async function runSearch({ force = false } = {}) {
   try {
     const results = await searchStocks(searchModel.value.trim(), {
       market: marketModel.value,
-      industryGroup: industryModel.value,
+      industryGroup: Array.isArray(industryModel.value)
+        ? selectedIndustryValues.value[0] || ''
+        : industryModel.value,
       limit: props.resultLimit,
     })
     if (serial === requestSerial) searchResults.value = results
@@ -263,9 +275,20 @@ function resetFilters() {
 }
 
 function selectIndustry(value) {
-  industryModel.value = value
-  showIndustryMenu.value = false
-  if (props.showResults && (searchModel.value.trim() || value || marketModel.value !== 'all')) {
+  if (Array.isArray(industryModel.value)) {
+    if (!value) {
+      industryModel.value = []
+    } else if (selectedIndustryValues.value.includes(value)) {
+      industryModel.value = selectedIndustryValues.value.filter(group => group !== value)
+    } else {
+      industryModel.value = [...selectedIndustryValues.value, value]
+    }
+  } else {
+    industryModel.value = value
+    showIndustryMenu.value = false
+  }
+
+  if (props.showResults && (searchModel.value.trim() || selectedIndustryValues.value.length > 0 || marketModel.value !== 'all')) {
     scheduleSearch({ force: true })
   } else {
     searchResults.value = []
@@ -296,6 +319,11 @@ function selectStock(item) {
 function industryLabel(value) {
   if (!value) return ''
   return industryOptions.value.find(group => group.value === value)?.label ?? value
+}
+
+function isIndustrySelected(value) {
+  if (!value) return selectedIndustryValues.value.length === 0
+  return selectedIndustryValues.value.includes(value)
 }
 
 function handleClickOutside(event) {
@@ -361,6 +389,11 @@ function handleClickOutside(event) {
   outline: none;
 }
 
+.filter-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .filter-input:focus,
 .filter-select:focus {
   outline: none;
@@ -397,6 +430,7 @@ function handleClickOutside(event) {
 .search-group {
   flex: 1 1 280px;
   min-width: 240px;
+  max-width: 400px;
   margin-left: auto;
 }
 

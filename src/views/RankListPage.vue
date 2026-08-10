@@ -50,10 +50,18 @@
         <span class="period-note">{{ periodLabel }}</span>
       </div>
       <div class="industry-legend">
-        <div v-for="group in industryGroups" :key="group.value" class="legend-item" :title="group.label">
+        <button
+          v-for="group in industryGroups"
+          :key="group.value"
+          type="button"
+          class="legend-item"
+          :class="{ active: isIndustrySelected(group.value) }"
+          :title="isIndustrySelected(group.value) ? '點擊取消篩選' : group.label"
+          @click="toggleIndustryFilter(group.value)"
+        >
           <component :is="getIndustryIcon(group.value)" class="legend-icon" />
           <span>{{ group.label }}</span>
-        </div>
+        </button>
       </div>
     </div>
 
@@ -102,6 +110,9 @@
               <div class="secondary-metric">
                 {{ secondaryMetric(item) }}
               </div>
+              <div v-if="item.closing_price != null" class="price-metric">
+                現價 {{ formatNumber(item.closing_price) }}
+              </div>
             </div>
           </div>
         </div>
@@ -148,7 +159,7 @@ const industryGroups = [
 const filters = reactive({
   mode: 'eps',
   market: 'all',
-  industryGroup: '',
+  industryGroup: [],
   epsType: 'ytd',
   ordering: 'desc',
 })
@@ -182,7 +193,13 @@ const periodLabel = computed(() => {
 })
 
 watch(
-  () => [filters.mode, filters.market, filters.industryGroup, filters.epsType, filters.ordering],
+  () => [
+    filters.mode,
+    filters.market,
+    filters.industryGroup.join(','),
+    filters.epsType,
+    filters.ordering,
+  ],
   () => loadRanking(),
 )
 
@@ -196,7 +213,7 @@ function setMode(mode) {
 function resetFilters() {
   filters.mode = 'eps'
   filters.market = 'all'
-  filters.industryGroup = ''
+  filters.industryGroup = []
   filters.epsType = 'ytd'
   filters.ordering = 'desc'
   searchQuery.value = ''
@@ -277,6 +294,16 @@ function rankCircleClass(rank) {
   if (rank <= 3) return 'rank-top'
   if (rank <= 10) return 'rank-watch'
   return ''
+}
+
+function toggleIndustryFilter(value) {
+  filters.industryGroup = isIndustrySelected(value)
+    ? filters.industryGroup.filter(group => group !== value)
+    : [...filters.industryGroup, value]
+}
+
+function isIndustrySelected(value) {
+  return filters.industryGroup.includes(value)
 }
 
 function groupLabel(value) {
@@ -447,6 +474,26 @@ function formatCompact(value) {
   padding: 4px 8px;
   border-radius: 6px;
   border: 1px solid #d1d5da;
+  cursor: pointer;
+  font-size: 12px;
+  color: #4b5563;
+  transition: all 0.15s;
+}
+
+.legend-item:hover {
+  border-color: #215f9a;
+  background: #f0f7ff;
+  color: #215f9a;
+}
+
+.legend-item.active {
+  background: #215f9a;
+  border-color: #215f9a;
+  color: #ffffff;
+}
+
+.legend-item.active .legend-icon {
+  color: #ffffff;
 }
 
 .legend-icon {
@@ -605,6 +652,15 @@ function formatCompact(value) {
   color: #6b7280;
   font-size: 12px;
   font-weight: 700;
+}
+
+.price-metric {
+  color: #374151;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 6px;
+  background: #f3f4f6;
+  border-radius: 4px;
 }
 
 .empty-list {

@@ -209,7 +209,8 @@ function resetStockSearch() {
 
 onMounted(() => {
   // 切換路由回來時，若已有股票則重新查詢；否則預設 2330。
-  market.query(market.stockCode || '台積電')
+  // 保持搜尋框為空，不預填公司名稱。
+  market.query(market.stockCode || '2330')
 })
 
 // ── D3 chart renderer ────────────────────────────────────────
@@ -759,9 +760,7 @@ watch(() => market.data, async value => {
   if (activeMode.value === 'history') await market.fetchRangeHistory(historyRange.value)
   drawChart()
 })
-watch(() => market.displayName, value => {
-  if (value) stockSearchQuery.value = value
-})
+// 當選股後不更新搜尋框文字，保留使用者輸入的原始內容
 watch(() => market.allTicks.length, () => { if (market.hasData && activeMode.value === 'realtime') drawChart() })
 watch(() => market.rangeKbars[historyRange.value]?.length, () => { if (activeMode.value === 'history') drawChart() })
 
