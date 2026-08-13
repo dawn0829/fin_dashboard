@@ -293,7 +293,11 @@ function drawChart() {
   })
 }
 
-watch(() => props.points, drawChart, { deep: true })
+// 用長度與最後一筆值作為 shallow change signal，避免大陣列深比較
+watch(() => {
+  const pts = props.points
+  return pts.length > 0 ? `${pts.length}:${pts[pts.length - 1]?.value ?? pts[pts.length - 1]?.close}` : ''
+}, drawChart)
 watch(() => props.baseValue, drawChart)
 watch(() => props.unit, drawChart)
 

@@ -6,7 +6,7 @@
         <div class="topbar-subtitle">{{ activeIndicator.description }}</div>
       </div>
       <div class="topbar-actions">
-        <span class="clock">{{ currentClock }}</span>
+        <span id="dashboard-clock" class="clock"></span>
         <button class="icon-button" type="button" title="重新整理" @click="loadActiveIndicator(true)">
           <RefreshCw :size="18" :stroke-width="2.4" />
         </button>
@@ -209,6 +209,7 @@ const overviewById = ref({})
 const errorsById = ref({})
 const loadingId = ref('')
 const currentClock = ref('')
+let clockEl = null
 let refreshTimer = null
 let clockTimer = null
 
@@ -369,10 +370,17 @@ function formatDateTime(value) {
 }
 
 function updateClock() {
-  currentClock.value = new Date().toLocaleTimeString('zh-TW', { hour12: false })
+  // 保留此函式供初始化前呼叫（此時 clockEl 尚未挂載）
+  if (clockEl) clockEl.textContent = new Date().toLocaleTimeString('zh-TW', { hour12: false })
 }
 
 onMounted(() => {
+  // 時鐘直接操作 DOM，避免每秒觸發Vue重經染
+  clockEl = document.getElementById('dashboard-clock')
+  const updateClock = () => {
+    const text = new Date().toLocaleTimeString('zh-TW', { hour12: false })
+    if (clockEl) clockEl.textContent = text
+  }
   updateClock()
   loadActiveIndicator(true)
   clockTimer = window.setInterval(updateClock, 1000)
@@ -382,6 +390,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (clockTimer) window.clearInterval(clockTimer)
   if (refreshTimer) window.clearInterval(refreshTimer)
+  clockEl = null
 })
 </script>
 
@@ -524,6 +533,8 @@ onUnmounted(() => {
   background: rgba(15, 23, 42, 0.34);
   backdrop-filter: blur(9px);
   box-shadow: 0 18px 38px rgba(0, 0, 0, 0.24);
+  will-change: transform;
+  contain: layout style;
 }
 
 .panel-title {
