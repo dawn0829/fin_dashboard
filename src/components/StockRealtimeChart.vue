@@ -915,7 +915,7 @@ function barW(vol) {
   flex-direction: column; min-width: 0;
   box-shadow: 0 1px 3px rgba(0,0,0,0.02);
 }
-.chart-tabs-wrapper { display: flex; gap: 16px; flex-wrap: wrap; }
+.chart-tabs-wrapper { display: flex; gap: 16px; flex-wrap: wrap; flex-shrink: 0; }
 .chart-tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; }
 .chart-tab {
   padding: 5px 14px; background: none; border: none;
@@ -1059,4 +1059,28 @@ function barW(vol) {
 /* Transition */
 .fade-enter-active, .fade-leave-active { transition: opacity 0.25s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
+
+@media (max-width: 820px) {
+  .stock-chart-panel {
+    height: auto;
+    min-height: 100%;
+  }
+  .content-wrapper {
+    overflow: visible;
+  }
+  .chart-and-book {
+    flex-direction: column;
+    overflow: visible;
+  }
+  .chart-container {
+    min-height: 450px;
+    flex: 0 0 450px;
+  }
+  .order-book-panel {
+    width: 100%;
+    flex: 0 0 auto;
+    max-height: none;
+    overflow: visible;
+  }
+}
 </style>

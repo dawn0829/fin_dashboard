@@ -13,8 +13,8 @@
          :class="collapsed ? '-translate-x-full md:translate-x-0 md:w-[85px]' : 'translate-x-0'">
       
       <!-- Logo 區塊 (提供 slot 以供自訂) -->
-      <header class="flex h-[85px] shrink-0 items-center gap-2 overflow-hidden" :class="collapsed ? 'justify-center px-0' : 'justify-between pl-1 pr-5'">
-        <a href="#" 
+      <header class="flex h-[85px] shrink-0 items-center gap-2 overflow-hidden" :class="collapsed ? 'justify-center px-0' : 'justify-between pl-[72px] md:pl-1 pr-5'">
+        <a href="/" 
            class="items-center gap-3 no-underline cursor-pointer transition-opacity duration-200 hover:opacity-85 shrink-0"
            :class="collapsed ? 'hidden md:hidden' : 'flex'">
            <slot name="logo">

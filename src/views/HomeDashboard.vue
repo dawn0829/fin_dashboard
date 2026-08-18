@@ -864,6 +864,7 @@ onUnmounted(() => {
 
   .dashboard-topbar {
     align-items: flex-start;
+    padding-top: 72px;
   }
 
   .indicator-switcher,

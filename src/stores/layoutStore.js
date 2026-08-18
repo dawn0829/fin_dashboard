@@ -2,8 +2,8 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 export const useLayoutStore = defineStore('layout', () => {
-  // 控制左側工具列收合狀態
-  const isToolbarCollapsed = ref(false)
+  // 控制左側工具列收合狀態（手機預設關閉，桌面預設開啟）
+  const isToolbarCollapsed = ref(typeof window !== 'undefined' && window.innerWidth < 768)
   
   // 控制右側抽屜面板收合狀態 (預設展開，配合 AppLayout 75% 分割)
   const isRightPanelCollapsed = ref(false)

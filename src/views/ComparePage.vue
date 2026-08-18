@@ -7,7 +7,8 @@
         :title="headerCollapsed ? '展開選股搜尋' : '收合選股搜尋'"
         @click="toggleHeader"
       >
-        {{ headerCollapsed ? '⌄' : '⌃' }}
+        <ChevronDown v-if="headerCollapsed" :size="18" :stroke-width="3" />
+        <ChevronUp v-else :size="18" :stroke-width="3" />
       </button>
 
       <div v-show="!headerCollapsed" class="header-content">
@@ -188,7 +189,9 @@ import {
   Leaf,
   ShoppingCart,
   Factory,
-  Box
+  Box,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-vue-next'
 
 const industryGroups = [
@@ -940,13 +943,14 @@ function epsBarWidth(value, rows) {
   }
 
   .compare-row {
-    grid-template-columns: 120px repeat(3, minmax(140px, 1fr));
-    min-width: 720px;
+    grid-template-columns: 80px repeat(3, minmax(0, 1fr));
+    min-width: 100%;
   }
 
   .row-label,
   .row-value {
-    font-size: 16px;
+    font-size: 13px;
+    padding: 12px 6px;
   }
 }
 </style>

@@ -14,7 +14,7 @@
       
       <!-- Logo 與系統標題 -->
       <header class="flex h-[85px] shrink-0 items-center gap-2 overflow-hidden" :class="collapsed ? 'justify-center px-0' : 'justify-between pl-4 pr-5'">
-        <a href="#" 
+        <a href="/" 
            class="items-center gap-3 no-underline cursor-pointer transition-opacity duration-200 hover:opacity-85 shrink-0"
            :class="collapsed ? 'hidden md:hidden' : 'flex'">
            <!-- 可以替換成您的財經系統 Logo -->

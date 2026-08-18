@@ -1,48 +1,62 @@
 <template>
   <div class="event-list-container">
-    <SearchBar
-      v-model="searchQuery"
-      v-model:market="filters.market"
-      v-model:industry-group="filters.industryGroup"
-      id-prefix="rank-stock-search"
-      :show-results="false"
-      :show-refresh="true"
-      @reset="resetFilters"
-      @refresh="loadRanking"
-    >
-      <template #leading>
-        <div class="filter-group mode-group">
-          <button
-            v-for="option in modeOptions"
-            :key="option.value"
-            type="button"
-            class="mode-btn"
-            :class="{ active: filters.mode === option.value }"
-            @click="setMode(option.value)"
-          >
-            {{ option.label }}
-          </button>
-        </div>
-      </template>
+    <div class="rank-header" :class="{ collapsed: headerCollapsed }">
+      <button
+        class="header-toggle-btn"
+        type="button"
+        :title="headerCollapsed ? '展開搜尋' : '收合搜尋'"
+        @click="toggleHeader"
+      >
+        <ChevronDown v-if="headerCollapsed" :size="18" :stroke-width="3" />
+        <ChevronUp v-else :size="18" :stroke-width="3" />
+      </button>
 
-      <template #filters>
-        <div v-if="filters.mode === 'eps'" class="filter-group">
-          <label class="quick-label">EPS</label>
-          <select v-model="filters.epsType" class="filter-select">
-            <option value="ytd">累計</option>
-            <option value="quarter">單季</option>
-          </select>
-        </div>
+      <div v-show="!headerCollapsed" class="header-content">
+        <SearchBar
+          v-model="searchQuery"
+          v-model:market="filters.market"
+          v-model:industry-group="filters.industryGroup"
+          id-prefix="rank-stock-search"
+          :show-results="false"
+          :show-refresh="true"
+          @reset="resetFilters"
+          @refresh="loadRanking"
+        >
+          <template #leading>
+            <div class="filter-group mode-group">
+              <button
+                v-for="option in modeOptions"
+                :key="option.value"
+                type="button"
+                class="mode-btn"
+                :class="{ active: filters.mode === option.value }"
+                @click="setMode(option.value)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+          </template>
 
-        <div class="filter-group">
-          <label class="quick-label">排序</label>
-          <select v-model="filters.ordering" class="filter-select">
-            <option value="desc">高到低</option>
-            <option value="asc">低到高</option>
-          </select>
-        </div>
-      </template>
-    </SearchBar>
+          <template #filters>
+            <div v-if="filters.mode === 'eps'" class="filter-group">
+              <label class="quick-label">EPS</label>
+              <select v-model="filters.epsType" class="filter-select">
+                <option value="ytd">累計</option>
+                <option value="quarter">單季</option>
+              </select>
+            </div>
+
+            <div class="filter-group">
+              <label class="quick-label">排序</label>
+              <select v-model="filters.ordering" class="filter-select">
+                <option value="desc">高到低</option>
+                <option value="asc">低到高</option>
+              </select>
+            </div>
+          </template>
+        </SearchBar>
+      </div>
+    </div>
 
     <div class="list-stats-info">
       <div class="stats-text">
@@ -133,7 +147,9 @@ import {
   Leaf,
   ShoppingCart,
   Factory,
-  Box
+  Box,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-vue-next'
 import { fetchEpsRanking, fetchPeRanking } from '@/services/financialApi.js'
 import SearchBar from '@/components/SearchBar.vue'
@@ -168,6 +184,7 @@ const rankingData = ref(null)
 const isLoading = ref(false)
 const error = ref('')
 const searchQuery = ref('')
+const headerCollapsed = ref(false)
 let requestSerial = 0
 
 const filteredRows = computed(() => {
@@ -204,6 +221,10 @@ watch(
 )
 
 onMounted(loadRanking)
+
+function toggleHeader() {
+  headerCollapsed.value = !headerCollapsed.value
+}
 
 function setMode(mode) {
   filters.mode = mode
@@ -354,6 +375,49 @@ function formatCompact(value) {
   background-color: #f8f9fa;
   color: #1d1d1f;
   font-family: Inter, "Noto Sans TC", sans-serif;
+}
+
+.rank-header {
+  position: relative;
+  flex: 0 0 auto;
+  background: #f8f9fa;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+  padding: 16px 0;
+  transition: padding 0.2s ease, border-color 0.2s ease;
+}
+
+.rank-header.collapsed {
+  height: 0;
+  padding: 0;
+  border-bottom-color: transparent;
+  overflow: visible;
+}
+
+.header-toggle-btn {
+  position: absolute;
+  bottom: -12px;
+  left: 50%;
+  z-index: 30;
+  width: 40px;
+  height: 24px;
+  transform: translateX(-50%);
+  border: 1px solid #d1d5da;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #86868b;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+  transition: all 0.2s;
+}
+
+.header-toggle-btn:hover {
+  background: #f5f5f7;
+  color: #1d1d1f;
+  transform: translateX(-50%) scale(1.1);
 }
 
 .filter-group {
@@ -702,6 +766,18 @@ function formatCompact(value) {
 }
 
 @media (max-width: 840px) {
+  .list-stats-info {
+    display: none;
+  }
+
+  .rank-header {
+    padding-top: 72px;
+  }
+
+  .event-list-container {
+    padding-top: 0;
+  }
+
   .search-group {
     margin-left: 0;
   }

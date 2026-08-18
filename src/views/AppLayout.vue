@@ -107,6 +107,7 @@ const onToolSelect = (toolId) => {
   .finance-shell-main,
   .finance-shell-main.is-toolbar-collapsed {
     margin-left: 0;
+    overflow-y: auto;
   }
 }
 </style>

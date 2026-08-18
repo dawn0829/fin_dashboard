@@ -19,4 +19,16 @@ import StockRealtimeChart from '@/components/StockRealtimeChart.vue'
   width: 100%;
   height: 100%;
 }
+
+@media (max-width: 820px) {
+  .realtime-page {
+    padding-top: 72px;
+    height: 100%;
+    overflow-y: auto;
+  }
+  .realtime-chart {
+    height: auto;
+    min-height: 100%;
+  }
+}
 </style>
