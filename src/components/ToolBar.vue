@@ -95,6 +95,10 @@ const toggleCollapse = () => {
 const selectTool = (id) => {
   activeTool.value = id
   emit('tool-select', id)
+
+  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    layoutStore.isToolbarCollapsed = true
+  }
 }
 </script>
 
